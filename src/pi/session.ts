@@ -61,6 +61,7 @@ import type { SubagentInvocation, SubagentRun } from './subagents/types';
 import { describeSubagentFailure, describeSubagentResult, SubagentRunError } from './subagents/runtime';
 import type {
     SubagentExecutionResult, SubagentForegroundResult, SubagentManagerSnapshot,
+    SubagentUsageEvent,
 } from './subagents/runtime';
 import type {
     SubagentControlResult, SubagentToolDetails, SubagentToolParams,
@@ -91,6 +92,8 @@ export class PiSessionManager {
     readonly onSubagentStateChanged = this._onSubagentStateChanged.event;
     private readonly _onSubagentMutation = new TypedEventEmitter<any>();
     readonly onSubagentMutation = this._onSubagentMutation.event;
+    private readonly _onSubagentUsage = new TypedEventEmitter<SubagentUsageEvent>();
+    readonly onSubagentUsage = this._onSubagentUsage.event;
     private readonly _onSubagentNotification = new TypedEventEmitter<void>();
     readonly onSubagentNotification = this._onSubagentNotification.event;
     private readonly _pendingBackgroundNotifications: Array<{ content: string; details: Record<string, unknown> }> = [];
@@ -1533,6 +1536,7 @@ export class PiSessionManager {
                 loadRun: (agentId) => this._subagentStore!.get(session.sessionId, agentId),
             } : {}),
             onMutationEvent: (event) => this._onSubagentMutation.fire(event),
+            onUsageEvent: (event) => this._onSubagentUsage.fire(event),
             onBackgroundSettled: async (run, result, error) => {
                 this._deliverBackgroundSubagentNotification(run, result, error);
             },
@@ -1627,6 +1631,7 @@ export class PiSessionManager {
             await runCleanup(() => this._runtime.dispose());
             await runCleanup(() => this._onSubagentStateChanged.dispose());
             await runCleanup(() => this._onSubagentMutation.dispose());
+            await runCleanup(() => this._onSubagentUsage.dispose());
             await runCleanup(() => this._onSubagentNotification.dispose());
             await runCleanup(() => this.events.clear());
             PiSessionManager._instances.delete(this);

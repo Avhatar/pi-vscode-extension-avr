@@ -122,8 +122,21 @@ export class TabRuntime<
     codexTurnModelId?: string;
     deepSeekSessionCostBaseline?: number;
     deepSeekAccountFingerprint?: string;
+    deepSeekAccountGeneration?: number;
     /** DeepSeek peak/off-peak multiplier captured when the turn started. */
     deepSeekRateMultiplier?: number;
+    /** Accounting context for a DeepSeek compaction that started outside an agent run. */
+    deepSeekStandaloneCompaction?: {
+        accountFingerprint?: string;
+        accountGeneration: number;
+        rateMultiplier: number;
+    };
+    /** DeepSeek accounting captured per live child invocation (spawn or resume). */
+    readonly deepSeekSubagentAccounting: Map<string, {
+        accountFingerprint?: string;
+        accountGeneration: number;
+        rateMultiplier: number;
+    }>;
     errorReportedThisRun: boolean;
     lastTurnEndAt: number;
     maxIdleGapMs: number;
@@ -210,6 +223,7 @@ export class TabRuntime<
         this.compactionStartedAt = 0;
         this.turnCompactionMs = 0;
         this.pendingCompactionMs = 0;
+        this.deepSeekSubagentAccounting = new Map();
         this.subagentStats = new Map();
         this.turnSubagentIds = new Set();
         this.subagentTurnKey = new Map();
@@ -344,6 +358,9 @@ export class TabRuntime<
         this.totalTurnDurationMs = 0;
         this.isStreamingLocal = false;
         this.isCompacting = false;
+        this.deepSeekAccountGeneration = undefined;
+        this.deepSeekStandaloneCompaction = undefined;
+        this.deepSeekSubagentAccounting.clear();
         this.messageMeta.clear();
         this.toolDurations.clear();
         this.turnToolStats.clear();

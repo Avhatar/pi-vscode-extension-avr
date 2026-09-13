@@ -14,6 +14,7 @@ A visual VS Code wrapper around the [Pi coding agent](https://pi.dev/) — built
 - Use **GPT-6 Astra** with an OpenAI API key or ChatGPT subscription, and **DeepSeek V4.1 Flash** with images and tools.
 - Use your account's **full Codex context allowance** and see a yellow warning when a model enters a more expensive long-context tier.
 - Get **peak-aware DeepSeek spend estimates**, faster startup, and follow-up messages that stay queued during context compaction instead of being lost.
+- Keep cache, thinking, account usage, attachments, and context visible in a compact, collapsible details bar that wraps instead of hiding information.
 
 Open the **Changelog** tab or type `/changelog` in chat for all changes since
 **0.72.0**. Each entry covers changes since the release directly below it;

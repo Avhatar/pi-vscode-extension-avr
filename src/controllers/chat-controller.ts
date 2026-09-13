@@ -59,7 +59,11 @@ import { onAuthChanged } from '../pi/auth';
 import { getCodexUsageStore } from '../pi/codex-usage-store';
 import { getDeepSeekUsageStore } from '../pi/deepseek-usage-store';
 import { computeCodexTurnUsage, isCodexUsageStale } from '../shared/codex-usage';
-import { computeDeepSeekTurnUsage, deepSeekRateMultiplier } from '../shared/deepseek-usage';
+import {
+    computeDeepSeekStandaloneCompactionCost,
+    computeDeepSeekTurnUsage,
+    deepSeekRateMultiplier,
+} from '../shared/deepseek-usage';
 import type { SubagentCoordinator } from '../pi/subagents/coordinator';
 import { SubagentCapabilityGate } from '../pi/subagents/gating';
 import { projectSubagentLauncherSnapshot } from '../pi/subagents/launcher-state';
@@ -350,16 +354,34 @@ export class ChatController implements vscode.Disposable {
         tab: TabState,
         turn: DeepSeekTurnUsage | undefined,
         expectedFingerprint: string | undefined,
+        expectedGeneration: number | undefined,
     ): Promise<void> {
-        if (turn) {
+        await this._recordDeepSeekCost(
+            tab,
+            turn?.turnCost,
+            expectedFingerprint,
+            expectedGeneration,
+            'turn',
+        );
+    }
+
+    private async _recordDeepSeekCost(
+        tab: TabState,
+        cost: number | undefined,
+        expectedFingerprint: string | undefined,
+        expectedGeneration: number | undefined,
+        source: 'turn' | 'compaction' | 'subagent',
+    ): Promise<void> {
+        if (cost !== undefined) {
             try {
                 const recorded = await getDeepSeekUsageStore().recordTurnCost(
-                    turn.turnCost,
+                    cost,
                     expectedFingerprint,
+                    expectedGeneration,
                 );
-                if (!recorded && expectedFingerprint) {
+                if (!recorded && (expectedFingerprint || expectedGeneration !== undefined)) {
                     this._outputChannel.appendLine(
-                        'DeepSeek daily spend skipped because the account changed during the turn.',
+                        `DeepSeek daily spend skipped because the account changed during the ${source}.`,
                     );
                 }
             } catch (error) {
@@ -367,7 +389,7 @@ export class ChatController implements vscode.Disposable {
                 this._outputChannel.appendLine(`DeepSeek daily spend update failed: ${message}`);
             }
         }
-        await this._refreshDeepSeekUsageForTab(tab, 'turn ended');
+        await this._refreshDeepSeekUsageForTab(tab, `${source} ended`);
     }
 
     removeSink(sink: ChatViewSink): void {
@@ -705,6 +727,9 @@ export class ChatController implements vscode.Disposable {
                     tab.deepSeekAccountFingerprint = currentModel?.provider === 'deepseek'
                         ? getDeepSeekUsageStore().getActiveFingerprint()
                         : undefined;
+                    tab.deepSeekAccountGeneration = currentModel?.provider === 'deepseek'
+                        ? getDeepSeekUsageStore().getGeneration()
+                        : undefined;
                     // DeepSeek reprices its whole request by the hour it arrives in,
                     // so the turn is booked at the rate in force when it started.
                     tab.deepSeekRateMultiplier = currentModel?.provider === 'deepseek'
@@ -730,6 +755,34 @@ export class ChatController implements vscode.Disposable {
                     const text = `Pi: rate limited, retry ${event.attempt}/${event.maxAttempts} in ${delaySec}s — ${reason}`;
                     vscode.window.setStatusBarMessage(text, (delaySec + 2) * 1000);
                 },
+                compactionStarted: (tab, insideAgentRun) => {
+                    tab.deepSeekStandaloneCompaction = undefined;
+                    if (insideAgentRun
+                        || tab.session.getCurrentModel()?.provider !== 'deepseek') return;
+                    tab.deepSeekStandaloneCompaction = {
+                        accountFingerprint: getDeepSeekUsageStore().getActiveFingerprint(),
+                        accountGeneration: getDeepSeekUsageStore().getGeneration(),
+                        rateMultiplier: deepSeekRateMultiplier(Date.now()),
+                    };
+                },
+                compactionEnded: (tab, event) => {
+                    const accounting = tab.deepSeekStandaloneCompaction;
+                    tab.deepSeekStandaloneCompaction = undefined;
+                    if (!accounting) return;
+                    const cost = computeDeepSeekStandaloneCompactionCost(
+                        event,
+                        accounting.rateMultiplier,
+                    );
+                    if (cost !== undefined) {
+                        void this._recordDeepSeekCost(
+                            tab,
+                            cost,
+                            accounting.accountFingerprint,
+                            accounting.accountGeneration,
+                            'compaction',
+                        );
+                    }
+                },
                 logTurnEnd: (tab, assistantMessage) => this._logTurnEnd(tab, assistantMessage),
                 sweepPendingTools: (tab, assistantMessage) => {
                     this._sweepPendingTools(tab, assistantMessage);
@@ -739,11 +792,13 @@ export class ChatController implements vscode.Disposable {
                     const codexModelId = tab.codexTurnModelId;
                     const deepSeekBaseline = tab.deepSeekSessionCostBaseline;
                     const deepSeekAccountFingerprint = tab.deepSeekAccountFingerprint;
+                    const deepSeekAccountGeneration = tab.deepSeekAccountGeneration;
                     const deepSeekRate = tab.deepSeekRateMultiplier;
                     tab.codexTurnBaseline = undefined;
                     tab.codexTurnModelId = undefined;
                     tab.deepSeekSessionCostBaseline = undefined;
                     tab.deepSeekAccountFingerprint = undefined;
+                    tab.deepSeekAccountGeneration = undefined;
                     tab.deepSeekRateMultiplier = undefined;
 
                     if (codexModelId) await this._refreshCodexUsageForTab(tab, 'turn ended');
@@ -764,6 +819,7 @@ export class ChatController implements vscode.Disposable {
                             tab,
                             deepSeekTurn,
                             deepSeekAccountFingerprint,
+                            deepSeekAccountGeneration,
                         );
                     }
 
@@ -999,6 +1055,40 @@ export class ChatController implements vscode.Disposable {
             routeSubagentMutation(event, tab.diffManager);
         });
         unsubs.push(() => subagentMutationSubscription.dispose());
+        // This listener intentionally outlives TabRuntime.unsubscribe(): session
+        // disposal first settles/cancels every child and emits its final usage,
+        // then PiSessionManager disposes this emitter and releases the listener.
+        tab.session.onSubagentUsage((event) => {
+            if (event.type === 'started') {
+                tab.deepSeekSubagentAccounting.delete(event.agentId);
+                if (event.model.provider !== 'deepseek') return;
+                tab.deepSeekSubagentAccounting.set(event.agentId, {
+                    accountFingerprint: getDeepSeekUsageStore().getActiveFingerprint(),
+                    accountGeneration: getDeepSeekUsageStore().getGeneration(),
+                    rateMultiplier: deepSeekRateMultiplier(event.at),
+                });
+                return;
+            }
+
+            const accounting = tab.deepSeekSubagentAccounting.get(event.agentId);
+            tab.deepSeekSubagentAccounting.delete(event.agentId);
+            if (!accounting || event.cost === undefined) return;
+            const usage = computeDeepSeekTurnUsage(
+                0,
+                event.cost,
+                event.at,
+                accounting.rateMultiplier,
+            );
+            if (usage) {
+                void this._recordDeepSeekCost(
+                    tab,
+                    usage.turnCost,
+                    accounting.accountFingerprint,
+                    accounting.accountGeneration,
+                    'subagent',
+                );
+            }
+        });
         const subagentNotificationSubscription = tab.session.onSubagentNotification(() => {
             this.sendStateSync(tab.id);
         });

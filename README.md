@@ -21,7 +21,8 @@ are what the in-chat `/changelog` command opens.
 
 **0.72.1 highlights:** GPT-6 Astra and DeepSeek V4.1 Flash, account-aware Codex
 context limits, long-context pricing warnings, peak-aware DeepSeek spend
-estimates, faster startup, and reliable message queuing during compaction.
+estimates, a compact collapsible context-and-usage footer, faster startup, and
+reliable message queuing during compaction.
 
 [CHANGELOG.md](CHANGELOG.md) is the per-build history for contributors. Most
 of the versions it stamps are only ever installed locally, so it is excluded

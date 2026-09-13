@@ -22,12 +22,12 @@ Invariants: **deterministic insertion order**; **at most one active tab**; **no 
 - Delegated-run timing: bounded `subagentStats: Map<agentId, SubagentStatEntry>` (rows mutated in place), `turnSubagentIds: Set<agentId>` (runs first seen during the current turn), `subagentTurnKey: Map<agentId, metaKey>` (which turn to re-persist when a run settles late), `pendingSubagentTools: Map<namespacedCallId, { startTime, name }>` (the name is resolved at tool start, where MCP-qualifying arguments are present).
 - Queue: `queuedMessages[]`, `queuedRetryHead`, `queuedRetryAttempts`.
 - Streaming flags: `isStreamingLocal`, `isCompacting`, `errorReportedThisRun`, `hasNotification`.
-- Metadata: bounded `messageMeta: Map<assistantMetaKey, TabMessageMeta>` (including the optional completed-turn `toolStats` snapshot and the live `subagentStats` references), `turnNotificationGate`, `pendingTools: Map<callId, PendingToolInfo>`, Codex account-window baselines, the DeepSeek session-cost baseline, `projectToolDefault`.
+- Metadata: bounded `messageMeta: Map<assistantMetaKey, TabMessageMeta>` (including the optional completed-turn `toolStats` snapshot and the live `subagentStats` references), `turnNotificationGate`, `pendingTools: Map<callId, PendingToolInfo>`, Codex account-window baselines, the DeepSeek session-cost baseline, `deepSeekAccountGeneration`, `deepSeekStandaloneCompaction` (credential fingerprint, auth generation, and rate captured for an outside-run compaction), `deepSeekSubagentAccounting: Map<agentId, context>` (the same guard per live child invocation), `projectToolDefault`.
 - Cache: `cacheEffective`.
 
 Two lifecycle methods matter. [`addSubscription(unsub)`](../../../../src/core/chat/tab-runtime.ts#L107) collects callbacks (session listeners, diff listeners); [`unsubscribe()`](../../../../src/core/chat/tab-runtime.ts#L111) runs all of them and rethrows the first error so a single bad listener doesn't silently skip its peers. [`disposeResources()`](../../../../src/core/chat/tab-runtime.ts#L157) is the top-level teardown: unsubscribe, then dispose `session`, `diffManager`, `checkpointManager` in that order; each disposal is guarded so a failure in one doesn't skip the next.
 
-`resetSessionProjection(projectToolDefault?, initialTurnCounter?)` at [tab-runtime.ts:131](../../../../src/core/chat/tab-runtime.ts#L131) clears streaming buffers, pending tools, message meta — used when the tab loads a different session without a full rebuild.
+`resetSessionProjection(projectToolDefault?, initialTurnCounter?)` at [tab-runtime.ts:131](../../../../src/core/chat/tab-runtime.ts#L131) clears streaming buffers, pending tools, message meta, and pending standalone-compaction or subagent accounting markers — used when the tab loads a different session without a full rebuild.
 
 [`ChatApplication<TTab>`](../../../../src/core/chat/chat-application.ts#L22) is the thin coupling glue:
 

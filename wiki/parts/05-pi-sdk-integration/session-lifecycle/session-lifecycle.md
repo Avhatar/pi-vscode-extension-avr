@@ -28,7 +28,7 @@ The session exposes two distinct message projections. `AgentSession.state.messag
 
 SDK `session_info` is the durable chat-title source. Manual `/name` already writes it; unnamed legacy sessions are lazily migrated from the first user message on the complete branch. The compact tail is never consulted for title fallback, so reload or History open cannot rename a chat to a later prompt.
 
-During initialization, the manager obtains the process-wide runtime from [`getModelRuntime()`](../../../../src/pi/auth.ts), applies the SecretStorage bridge, prepares custom providers/metadata, and passes `modelRuntime` to `createAgentSession()`. It does not construct per-tab auth or model registries. The runtime is also passed into the subagent factory, so child model lookup and credentials remain synchronized with the parent.
+During initialization, the manager obtains the process-wide runtime from [`getModelRuntime()`](../../../../src/pi/auth.ts), applies the SecretStorage bridge, prepares custom providers/metadata, and passes `modelRuntime` to `createAgentSession()`. It does not construct per-tab auth or model registries. The runtime is also passed into the subagent factory, so child model lookup and credentials remain synchronized with the parent. Child sessions expose their cumulative SDK cost through `ChildSessionHandle.getSessionCost()`; `SubagentManager` reduces that to one invocation delta and `PiSessionManager.onSubagentUsage` forwards the neutral start/end events for host-specific provider accounting.
 
 `_buildResourceLoader()` [session.ts:465](../../../../src/pi/session.ts#L465) is where a session's *world* is assembled. It dynamically imports `DefaultResourceLoader` from the SDK, then supplies:
 

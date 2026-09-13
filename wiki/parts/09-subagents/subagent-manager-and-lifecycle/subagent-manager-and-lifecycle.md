@@ -27,14 +27,17 @@ Three concurrency gates protect the system. **Per-parent maxConcurrentRuns** (de
 - `subscribe(listener)` — child event stream (turn-ended, tool-started/ended, retrying, permission-wait, completion).
 - `prompt(text)`, `steer(text)`, `abort()`.
 - `getCompletion()`, `getLastAssistantText()` — final result access.
+- `getSessionCost?()` — cumulative SDK cost for this child transcript, including compacted history; optional so alternate child runtimes can omit monetary reporting.
 
 Executing a run [manager.ts:323](../../../../src/pi/subagents/manager.ts#L323):
 
 1. Prepare write lease via [`WriteIsolationManager`](../../../../src/pi/subagents/write-isolation.ts).
 2. `factory.create(spec)` (or `factory.resume(spec, transcriptPath, context)` to continue an existing child) → `ChildSessionHandle`.
-3. Subscribe to child events; on `tool-started` / `tool-ended`, emit `onMutationEvent` with namespaced tool-call ids so parent-level file tracking sees them. The same channel carries the child's tool wall-clock time to the parent's turn accounting.
-4. Enforce timeout via `AbortController`.
-5. On completion, populate `SubagentRun.result`, retain terminally, persist.
+3. Capture `getSessionCost()` and emit `onUsageEvent: started`; for a resumed persistent child this baseline includes its earlier transcript and must be subtracted rather than replayed.
+4. Subscribe to child events; on `tool-started` / `tool-ended`, emit `onMutationEvent` with namespaced tool-call ids so parent-level file tracking sees them. The same channel carries the child's tool wall-clock time to the parent's turn accounting.
+5. Enforce timeout via `AbortController`.
+6. In the unconditional cleanup path, read the final session cost and emit only that invocation's positive delta before disposing the child. This runs for completed, failed, cancelled, timed-out, and max-turn runs.
+7. On completion, populate `SubagentRun.result`, retain terminally, persist.
 
 Turn-budget handling [manager.ts:364](../../../../src/pi/subagents/manager.ts#L364) is a two-stage wind-down, because a hard stop at the ceiling used to discard the whole run:
 
@@ -81,7 +84,8 @@ Mutation routing [mutations.ts:1](../../../../src/pi/subagents/mutations.ts#L1) 
 
 **Types — runtime:**
 - `ChildSessionEvent` — union [runtime.ts:14](../../../../src/pi/subagents/runtime.ts#L14)
-- `ChildSessionHandle` — [runtime.ts:22](../../../../src/pi/subagents/runtime.ts#L22)
+- `SubagentUsageEvent` — neutral child-invocation start/end boundary carrying the cumulative baseline or invocation delta
+- `ChildSessionHandle` — [runtime.ts:22](../../../../src/pi/subagents/runtime.ts#L22); optional `getSessionCost()` exposes cumulative SDK cost
 - `ChildSessionFactory` — [runtime.ts:36](../../../../src/pi/subagents/runtime.ts#L36); `.create()` + optional `.resume()`, whose context carries `isolationPath?` for worktree reattachment
 - `SubagentForegroundResult` — [runtime.ts:47](../../../../src/pi/subagents/runtime.ts#L47); carries `agentId`, `model`, `turnCount`, `truncated`, `isolationPath?`
 - `SubagentRunError` — [runtime.ts:78](../../../../src/pi/subagents/runtime.ts#L78); carries `reason`, `agentId`, `partialResult`
@@ -145,6 +149,7 @@ Mutation routing [mutations.ts:1](../../../../src/pi/subagents/mutations.ts#L1) 
 - **Rule — terminal retention is bounded.** Do not remove the setTimeout or the LRU cap; unbounded retention will grow the runs Map until the launcher renders slowly.
 - **Pattern — namespaced tool-call ids.** `<agentId>:<toolCallId>` keeps parent-level tracking (DiffManager, CheckpointManager) from confusing sibling children's edits. Do not shorten.
 - **Pattern — the parent turn summary reports delegated time separately.** The parent books its own `subagent` tool call, which for a foreground spawn covers the child's run and for a background spawn covers almost nothing. Per-run wall clock, outcome, and child tool time therefore live in their own section of the turn breakdown rather than being merged into the parent tool rows. See [Part III § chat-host-and-service](../../03-portable-chat-core/chat-host-and-service/chat-host-and-service.md).
+- **Rule — monetary child accounting is per invocation, not per transcript.** A child `AgentSession` is absent from the parent's `getSessionStats()`, so omitting `onUsageEvent` understates provider spend. Conversely, a resumed child opens a transcript whose cumulative cost already includes previous invocations; subtract the cost captured after open and emit the delta from `finally`, so resume does not replay history and failed/cancelled runs are not free. The host's usage listener must outlive `TabRuntime.unsubscribe()`: tab/application teardown unsubscribes ordinary UI and mutation consumers before `PiSessionManager.dispose()` settles children, so `PiSessionManager` owns final listener cleanup through `_onSubagentUsage.dispose()` only after the manager has emitted the last deltas.
 - **Pattern — aggregate foreground waiting in chat.** Once the parent has no other tool running, pending foreground `spawn` and `resume` calls are counted into one terminal "Waiting for N subagents" indicator; background spawns and lifecycle controls are excluded. Individual child activity remains in the launcher, and child edits remain reviewable without becoming inline chat noise.
 - **Pattern — coordinator signal composition.** `schedule(op, signal)` combines the caller's abort signal with the coordinator's shutdown signal — either abort cancels the operation cleanly.
 - **Pitfall — a turn ceiling that hard-aborts throws away the whole run.** Before the wind-down, ~96% of observed child failures were `max-turns`, every one at `turnCount === maxTurns + 1` (the abort is async, so one further `turn_end` still lands). The parent got a one-line reason and no output, and re-spawned the same task with a bigger number. Keep the wind-down steer and `partialResult` salvage together — either alone leaves the expensive half of the problem in place.

@@ -22,6 +22,8 @@ interface FakeSession {
     setSubagentParentTabId(tabId: string): void;
     onSubagentStateChanged(listener: () => void): { dispose(): void };
     onSubagentMutation(listener: () => void): { dispose(): void };
+    onSubagentUsage(listener: (event: any) => void): { dispose(): void };
+    emitSubagentUsage(event: any): void;
     onSubagentNotification(listener: () => void): { dispose(): void };
     waitForNextPrompt(): Promise<string>;
     markIdle(): void;
@@ -198,6 +200,39 @@ describe('ChatController queued messages', () => {
         expect(tab.queuedMessages).toEqual([]);
     });
 
+    it('keeps child usage accounting alive until session disposal', async () => {
+        controller = createControllerHarness();
+        controller._recordDeepSeekCost = vi.fn(async () => undefined);
+        const tab = createTab('tab-a');
+        registerTab(controller, tab);
+        controller._subscribeTab(tab);
+        tab.unsubscribe();
+        const at = Date.UTC(2026, 8, 13, 12, 0);
+
+        tab.session.emitSubagentUsage({
+            type: 'started',
+            agentId: 'child-1',
+            model: { provider: 'deepseek', id: 'deepseek-flash' },
+            sessionCost: 0,
+            at,
+        });
+        tab.session.emitSubagentUsage({
+            type: 'ended',
+            agentId: 'child-1',
+            model: { provider: 'deepseek', id: 'deepseek-flash' },
+            cost: 0.25,
+            at: at + 1000,
+        });
+
+        expect(controller._recordDeepSeekCost).toHaveBeenCalledWith(
+            tab,
+            0.25,
+            undefined,
+            expect.any(Number),
+            'subagent',
+        );
+    });
+
     it('waits for a slow agent_end reducer when the SDK settles first', async () => {
         controller = createControllerHarness();
         const tab = createTab('tab-a');
@@ -285,6 +320,7 @@ function createFakeSession(): FakeSession {
     let isBusy = true;
     let promptFailure: 'before-start' | 'after-start' | undefined;
     const disposable = { dispose(): void {} };
+    const subagentUsageListeners = new Set<(event: any) => void>();
 
     return {
         events,
@@ -322,6 +358,13 @@ function createFakeSession(): FakeSession {
         setSubagentParentTabId: vi.fn(),
         onSubagentStateChanged: () => disposable,
         onSubagentMutation: () => disposable,
+        onSubagentUsage: (listener) => {
+            subagentUsageListeners.add(listener);
+            return { dispose: () => subagentUsageListeners.delete(listener) };
+        },
+        emitSubagentUsage: (event) => {
+            for (const listener of [...subagentUsageListeners]) listener(event);
+        },
         onSubagentNotification: () => disposable,
         waitForNextPrompt(): Promise<string> {
             return new Promise(resolve => promptWaiters.push(resolve));
@@ -335,6 +378,6 @@ function createFakeSession(): FakeSession {
         failNextPromptAfterStart(): void {
             promptFailure = 'after-start';
         },
-        dispose: vi.fn(async () => undefined),
+        dispose: vi.fn(async () => { subagentUsageListeners.clear(); }),
     };
 }

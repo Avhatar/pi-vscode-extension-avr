@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StateStore } from '../../../core/ports/chat-platform';
 import { DeepSeekUsageStore } from '../../../pi/deepseek-usage-store';
 import {
+    computeDeepSeekStandaloneCompactionCost,
     computeDeepSeekTurnUsage,
     deepSeekRateMultiplier,
     formatUsdAmount,
@@ -88,6 +89,18 @@ describe('DeepSeek usage accounting', () => {
         });
     });
 
+    it('books successful standalone compaction usage at its captured rate', () => {
+        const event = {
+            type: 'compaction_end',
+            aborted: false,
+            willRetry: false,
+            result: { usage: { cost: { total: 0.189 } } },
+        };
+        expect(computeDeepSeekStandaloneCompactionCost(event, 2)).toBe(0.378);
+        expect(computeDeepSeekStandaloneCompactionCost({ ...event, aborted: true }, 2)).toBeUndefined();
+        expect(computeDeepSeekStandaloneCompactionCost({ ...event, result: undefined }, 2)).toBeUndefined();
+    });
+
     it('treats only DeepSeek weekday peak windows as peak', () => {
         // Peak: 01:00-04:00 and 06:00-10:00 UTC, Monday through Friday.
         expect(isDeepSeekPeakHour(Date.UTC(2026, 8, 14, 2, 30))).toBe(true);
@@ -110,11 +123,11 @@ describe('DeepSeek usage accounting', () => {
         expect(deepSeekRateMultiplier(Date.UTC(2026, 8, 14, 12, 0))).toBe(1);
     });
 
-    it('formats USD with at most four decimals while keeping tiny non-zero costs visible', () => {
-        expect(formatUsdAmount(12.34567)).toBe('$12.3457');
+    it('formats USD with at most two decimals while keeping tiny non-zero costs visible', () => {
+        expect(formatUsdAmount(12.34567)).toBe('$12.35');
         expect(formatUsdAmount(12.3)).toBe('$12.3');
         expect(formatUsdAmount(0)).toBe('$0.0');
-        expect(formatUsdAmount(0.00004)).toBe('<$0.0001');
+        expect(formatUsdAmount(0.004)).toBe('<$0.01');
     });
 
     it('fetches balances and persists a per-key local-day spend ledger', async () => {
@@ -176,6 +189,27 @@ describe('DeepSeek usage accounting', () => {
         accessToken = 'first-key';
         await restored.recordTurnCost(0.001);
         await expect(restored.refresh()).resolves.toMatchObject({ todayCost: 0.003 });
+    });
+
+    it('rejects cost captured before any credential change, including A-to-B-to-A', async () => {
+        let accessToken = 'first-key';
+        const store = new DeepSeekUsageStore({
+            getAccessToken: async () => accessToken,
+            now: () => new Date(2026, 7, 3, 12, 0, 0).getTime(),
+        });
+        store.init(new MemoryStateStore());
+        const capturedGeneration = store.getGeneration();
+
+        store.beginCredentialChange();
+        accessToken = 'second-key';
+        store.endCredentialChange();
+        store.beginCredentialChange();
+        accessToken = 'first-key';
+
+        await expect(store.recordTurnCost(1, undefined, store.getGeneration())).resolves.toBe(false);
+        store.endCredentialChange();
+        await expect(store.recordTurnCost(1, undefined, capturedGeneration)).resolves.toBe(false);
+        await expect(store.recordTurnCost(1, undefined, store.getGeneration())).resolves.toBe(true);
     });
 
     it('does not let an in-flight response from a replaced key overwrite the new account', async () => {

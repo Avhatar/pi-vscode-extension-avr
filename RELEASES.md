@@ -24,7 +24,7 @@ separate entries. Contributors can find the full per-build history in
 
 ---
 
-## 0.72.1 — 2026-09-12
+## 0.72.1 — 2026-09-13
 
 *Everything new since 0.72.0.*
 
@@ -36,6 +36,7 @@ separate entries. Contributors can find the full per-build history in
 
 ### Changed
 
+- **Important context and usage details stay visible.** The chat footer now uses a compact second row for cache, thinking, Codex or DeepSeek usage, attachments, and context. Collapse it when it is not needed; on narrow panels it wraps instead of hiding information. DeepSeek monetary values use at most two decimal places, and its compact summary avoids repeating the selected provider or self-evident labels.
 - **Faster startup without a blank launcher.** Full prewarm now runs in the background instead of holding extension activation open, so the launcher, commands, and restored panels register without waiting for the session. Stored API keys are read concurrently to shorten session startup. A chat opened before warm-up finishes can still need a wait.
 - **Claude-compatible projects no longer get stuck reviewing resources.** After three consecutive interruptions to load scoped skills or rules, the bridge stops blocking tools for the rest of the session while still adding resources to context. The chat explains when this happens, with details in the Pi Code output channel.
 
@@ -45,6 +46,7 @@ separate entries. Contributors can find the full per-build history in
 - **Codex uses the context your account actually grants.** Astra and other large-context models now use the account catalog's maximum allowance instead of staying at a conservative default. GPT-5.4 and GPT-5.5 on the direct OpenAI API also report their full 1,050,000-token windows instead of 272,000.
 - **Astra on Codex no longer shows an inapplicable long-context surcharge.** Its cost table and context warning respect the Codex exemption above 272,000 tokens; the direct OpenAI API still uses its long-context tier.
 - **DeepSeek spend estimates account for peak hours and current V4 Pro prices.** Last-turn and daily figures include double rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. The rate is chosen at turn start, so turns spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session figure remains the SDK's base-rate total.
+- **DeepSeek child agents and context compactions are no longer omitted from the daily estimate.** Resumed, failed, and cancelled child runs contribute only the cost of that invocation, without replaying their earlier transcript cost.
 - **One failing provider no longer prevents the others from being configured.** A stored API key that cannot be applied, or a provider that times out during configuration, is reported and skipped rather than stalling startup or aborting the remaining providers. It is retried on the next credential synchronization.
 - Skills grouped into subdirectories under `.agents/skills/` are discovered correctly, and an ordinary `README.md` in a skill folder is no longer reported as a broken skill.
 - Context and settings files saved with a UTF-8 byte-order mark load correctly instead of being silently skipped.

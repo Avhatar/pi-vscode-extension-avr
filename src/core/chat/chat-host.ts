@@ -104,6 +104,8 @@ export interface ChatHostEventEffects<TTab extends ChatHostTab> {
         assistantMessage?: any,
     ): void;
     showAutoRetry?(event: any): void;
+    compactionStarted?(tab: TTab, insideAgentRun: boolean): void;
+    compactionEnded?(tab: TTab, event: any): void;
     logTurnEnd?(tab: TTab, assistantMessage: any | undefined): void;
     sweepPendingTools?(tab: TTab, assistantMessage: any | undefined): void;
     completeAgentEndAccounting?(tab: TTab): Promise<AgentEndAccounting | undefined>;
@@ -430,6 +432,7 @@ export class ChatHost<TTab extends ChatHostTab> {
         if (event.type === 'auto_retry_start') eventEffects?.showAutoRetry?.(event);
 
         if (event.type === 'compaction_start') {
+            eventEffects?.compactionStarted?.(tab, runtime.agentStartTime > 0);
             if (tab.id === this.activeTabId) {
                 eventEffects?.streamingContextChanged?.(true);
             }
@@ -437,6 +440,7 @@ export class ChatHost<TTab extends ChatHostTab> {
         }
 
         if (event.type === 'compaction_end') {
+            eventEffects?.compactionEnded?.(tab, event);
             if (tab.id === this.activeTabId && !runtime.isStreamingLocal) {
                 eventEffects?.streamingContextChanged?.(false);
             }

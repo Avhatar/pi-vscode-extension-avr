@@ -7,6 +7,7 @@ import type {
     SubagentForegroundResult,
     SubagentManagerSnapshot,
     SubagentTerminationReason,
+    SubagentUsageEvent,
 } from './runtime';
 import { SubagentRunError } from './runtime';
 import type { ResolvedAgentSpec, SubagentRun, SubagentRunStatus } from './types';
@@ -52,6 +53,7 @@ export interface SubagentManagerOptions {
      */
     loadRun?: (agentId: string) => Promise<PersistedSubagentRecord | undefined>;
     maxConcurrentRuns?: number;
+    onUsageEvent?: (event: SubagentUsageEvent) => void;
     onMutationEvent?: (event: {
         type: 'tool_execution_start' | 'tool_execution_end';
         agentId: string;
@@ -408,6 +410,8 @@ export class SubagentManager {
                     activity: 'Creating isolated child session',
                 });
                 let child: ChildSessionHandle | undefined;
+                let childCostBaseline: number | undefined;
+                let childUsageStarted = false;
                 let unsubscribe: (() => void) | undefined;
                 let timeout: ReturnType<typeof setTimeout> | undefined;
                 try {
@@ -422,6 +426,17 @@ export class SubagentManager {
                         })
                         : await this.factory.create(spec, { agentId: run.agentId, signal });
                     active.child = child;
+                    childCostBaseline = child.getSessionCost?.();
+                    childUsageStarted = true;
+                    this.emitUsage({
+                        type: 'started',
+                        agentId: run.agentId,
+                        model: { ...child.model },
+                        ...(childCostBaseline !== undefined
+                            ? { sessionCost: childCostBaseline }
+                            : {}),
+                        at: this.now(),
+                    });
                     this.updateRun(run, {
                         status: 'running',
                         model: { ...child.model },
@@ -595,6 +610,17 @@ export class SubagentManager {
                 } finally {
                     if (timeout) clearTimeout(timeout);
                     unsubscribe?.();
+                    if (child && childUsageStarted) {
+                        const finalCost = child.getSessionCost?.();
+                        const cost = sessionCostDelta(childCostBaseline, finalCost);
+                        this.emitUsage({
+                            type: 'ended',
+                            agentId: run.agentId,
+                            model: { ...child.model },
+                            ...(cost !== undefined ? { cost } : {}),
+                            at: this.now(),
+                        });
+                    }
                     await child?.dispose();
                     active.child = undefined;
                 }
@@ -721,6 +747,14 @@ export class SubagentManager {
         }
     }
 
+    private emitUsage(event: SubagentUsageEvent): void {
+        try {
+            this.options.onUsageEvent?.(event);
+        } catch (error) {
+            this.log(`[subagent usage listener error] agentId=${event.agentId} error=${String(error)}`);
+        }
+    }
+
     private log(message: string): void {
         this.options.log?.(message);
     }
@@ -728,6 +762,14 @@ export class SubagentManager {
 
 export function namespaceChildToolCallId(agentId: string, toolCallId: string): string {
     return `${agentId}:${toolCallId}`;
+}
+
+function sessionCostDelta(before: number | undefined, after: number | undefined): number | undefined {
+    if (before === undefined || after === undefined || after < before) return undefined;
+    if (!Number.isFinite(before) || !Number.isFinite(after)) return undefined;
+    const delta = after - before;
+    if (delta <= 0) return undefined;
+    return Math.round(delta * 1_000_000_000_000) / 1_000_000_000_000;
 }
 
 function abortError(): Error {

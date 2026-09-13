@@ -26,4 +26,4 @@ The reader arrives here to answer one of:
 
 - The Pi SDK's own child-session mechanics (how a subprocess is spawned, how messages are exchanged) are outside this chapter — see the SDK docs.
 - Remote (over-network) subagents are gated but not runtime-enabled; see [subagent-extensibility](../subagent-extensibility/subagent-extensibility.md).
-- Cost / rate-limit accounting for child runs — not implemented at this layer.
+- Provider-specific billing policy remains outside this layer. The manager emits neutral per-invocation session-cost deltas so the owning host can account for providers such as DeepSeek.

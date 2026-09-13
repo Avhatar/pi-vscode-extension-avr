@@ -38,6 +38,7 @@ export class DeepSeekUsageStore {
     private _listeners = new Set<DeepSeekUsageListener>();
     private _refreshPromise: Promise<DeepSeekUsageSnapshot | null> | undefined;
     private _generation = 0;
+    private _credentialChangesInFlight = 0;
 
     constructor(options: DeepSeekUsageStoreOptions = {}) {
         this._getAccessToken = options.getAccessToken ?? (() => getProviderAccessToken('deepseek'));
@@ -63,6 +64,23 @@ export class DeepSeekUsageStore {
         return this._activeFingerprint;
     }
 
+    getGeneration(): number {
+        return this._generation;
+    }
+
+    beginCredentialChange(): void {
+        this._credentialChangesInFlight++;
+        this.clear();
+    }
+
+    endCredentialChange(): void {
+        if (this._credentialChangesInFlight <= 0) return;
+        this._credentialChangesInFlight--;
+        // Invalidate accounting captured while credential synchronization was
+        // in flight, when the runtime may have exposed either the old or new key.
+        this._generation++;
+    }
+
     onChange(listener: DeepSeekUsageListener): () => void {
         this._listeners.add(listener);
         return () => this._listeners.delete(listener);
@@ -79,9 +97,17 @@ export class DeepSeekUsageStore {
         return request;
     }
 
-    async recordTurnCost(cost: number, expectedFingerprint?: string): Promise<boolean> {
+    async recordTurnCost(
+        cost: number,
+        expectedFingerprint?: string,
+        expectedGeneration?: number,
+    ): Promise<boolean> {
         if (!Number.isFinite(cost) || cost <= 0) return false;
+        if (this._credentialChangesInFlight > 0) return false;
+        if (expectedGeneration !== undefined && expectedGeneration !== this._generation) return false;
         const token = await this._getAccessToken();
+        if (this._credentialChangesInFlight > 0) return false;
+        if (expectedGeneration !== undefined && expectedGeneration !== this._generation) return false;
         if (!token) return false;
         const fingerprint = fingerprintToken(token);
         if (expectedFingerprint && expectedFingerprint !== fingerprint) return false;

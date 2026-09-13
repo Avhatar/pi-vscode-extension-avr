@@ -309,6 +309,13 @@ class PiChildSessionHandle implements ChildSessionHandle {
     getLastAssistantText(): string | undefined {
         return this.lastAssistantText();
     }
+
+    getSessionCost(): number | undefined {
+        const cost = this.session.getSessionStats?.().cost;
+        return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0
+            ? cost
+            : undefined;
+    }
 }
 
 function mapSessionEvent(event: AgentSessionEvent): ChildSessionEvent | undefined {

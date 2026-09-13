@@ -41,6 +41,19 @@ export function parseDeepSeekBalancePayload(
     };
 }
 
+export function computeDeepSeekStandaloneCompactionCost(
+    event: unknown,
+    rateMultiplier: number,
+): number | undefined {
+    if (!isRecord(event) || event.aborted === true || !isRecord(event.result)) return undefined;
+    const usage = event.result.usage;
+    if (!isRecord(usage) || !isRecord(usage.cost)) return undefined;
+    const baseCost = usage.cost.total;
+    if (typeof baseCost !== 'number' || !Number.isFinite(baseCost) || baseCost <= 0) return undefined;
+    if (!Number.isFinite(rateMultiplier) || rateMultiplier <= 0) return undefined;
+    return normalizeCost(baseCost * rateMultiplier);
+}
+
 export function computeDeepSeekTurnUsage(
     beforeSessionCost: number | undefined,
     afterSessionCost: number | undefined,
@@ -81,8 +94,8 @@ export function isDeepSeekPeakHour(at: number): boolean {
 
 export function formatUsdAmount(value: number): string {
     if (!Number.isFinite(value) || value < 0) return '$0.0';
-    if (value > 0 && value < 0.00005) return '<$0.0001';
-    const compact = value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+    if (value > 0 && value < 0.005) return '<$0.01';
+    const compact = value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
     return `$${compact.includes('.') ? compact : `${compact}.0`}`;
 }
 

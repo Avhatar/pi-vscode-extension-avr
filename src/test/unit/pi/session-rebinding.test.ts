@@ -246,6 +246,7 @@ describe('PiSessionManager session replacement', () => {
         const manager = new PiSessionManager({ appendLine: vi.fn() } as any) as any;
         const stateChangedDispose = vi.spyOn(manager._onSubagentStateChanged, 'dispose');
         const mutationDispose = vi.spyOn(manager._onSubagentMutation, 'dispose');
+        const usageDispose = vi.spyOn(manager._onSubagentUsage, 'dispose');
         const notificationDispose = vi.spyOn(manager._onSubagentNotification, 'dispose');
         const clearEvents = vi.spyOn(manager.events, 'clear');
         const dispose = vi.fn(() => { throw new Error('session dispose failed'); });
@@ -262,6 +263,7 @@ describe('PiSessionManager session replacement', () => {
 
         expect(stateChangedDispose).toHaveBeenCalledOnce();
         expect(mutationDispose).toHaveBeenCalledOnce();
+        expect(usageDispose).toHaveBeenCalledOnce();
         expect(notificationDispose).toHaveBeenCalledOnce();
         expect(clearEvents).toHaveBeenCalledOnce();
         expect(dispose).toHaveBeenCalledOnce();

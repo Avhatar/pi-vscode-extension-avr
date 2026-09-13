@@ -40,6 +40,7 @@ class ReusableChild implements ChildSessionHandle {
     readonly sessionId = 'reusable-child';
     private readonly listeners = new Set<(event: ChildSessionEvent) => void>();
     private completion?: SubagentCompletion;
+    private sessionCost = 1;
 
     constructor(
         readonly model: AvailableModel,
@@ -58,9 +59,11 @@ class ReusableChild implements ChildSessionHandle {
             for (const listener of [...this.listeners]) listener({ type: 'turn-ended' });
             await Promise.resolve();
         }
+        this.sessionCost += 0.125;
         this.completion = { result: 'Continued from where I stopped.' };
     }
 
+    getSessionCost(): number { return this.sessionCost; }
     async steer(): Promise<void> {}
     async abort(): Promise<void> {}
     dispose(): void {}
@@ -96,6 +99,22 @@ describe('resuming a child to reuse its accumulated context', () => {
         expect(resumedSpec.maxTurns).toBe(9);
         expect(resumedSpec.tools).toEqual(['read', 'edit']);
         expect(resumedSpec.model).toEqual({ provider: 'deepseek', id: 'reasoner' });
+        await manager.dispose();
+        coordinator.dispose();
+    });
+
+    it('reports only each invocation cost when a persisted child is resumed', async () => {
+        const { manager, coordinator, usageEvents } = createManager();
+
+        const first = await manager.runForeground(spec());
+        await manager.resumeForeground(first.agentId, 'Keep going.');
+
+        expect(usageEvents).toEqual([
+            expect.objectContaining({ type: 'started', agentId: first.agentId, sessionCost: 1 }),
+            expect.objectContaining({ type: 'ended', agentId: first.agentId, cost: 0.125 }),
+            expect.objectContaining({ type: 'started', agentId: first.agentId, sessionCost: 1 }),
+            expect.objectContaining({ type: 'ended', agentId: first.agentId, cost: 0.125 }),
+        ]);
         await manager.dispose();
         coordinator.dispose();
     });
@@ -215,7 +234,8 @@ function createManager(
     const coordinator = new SubagentCoordinator(1);
     const factory = new ReusableFactory(worktree, turns);
     let id = 0;
-    const manager = new SubagentManager(coordinator, factory, {
+    const usageEvents: any[] = [];
+    const options: any = {
         parentSessionId: 'parent',
         createAgentId: () => `reusable-${++id}`,
         ...(terminalRetentionMs !== undefined ? { terminalRetentionMs } : {}),
@@ -235,8 +255,10 @@ function createManager(
                 return store.get(agentId);
             },
         } : {}),
-    });
-    return { manager, factory, coordinator };
+        onUsageEvent: (event: any) => usageEvents.push(event),
+    };
+    const manager = new SubagentManager(coordinator, factory, options);
+    return { manager, factory, coordinator, usageEvents };
 }
 
 function spec(overrides: Partial<ResolvedAgentSpec> = {}): ResolvedAgentSpec {

@@ -19,6 +19,22 @@ export type ChildSessionEvent =
     | { type: 'permission-wait'; toolName: string }
     | { type: 'completion'; completion: SubagentCompletion };
 
+export type SubagentUsageEvent =
+    | {
+        type: 'started';
+        agentId: string;
+        model: AvailableModel;
+        sessionCost?: number;
+        at: number;
+    }
+    | {
+        type: 'ended';
+        agentId: string;
+        model: AvailableModel;
+        cost?: number;
+        at: number;
+    };
+
 export interface ChildSessionHandle {
     readonly sessionId: string;
     readonly model: AvailableModel;
@@ -31,6 +47,8 @@ export interface ChildSessionHandle {
     dispose(): void | Promise<void>;
     getCompletion(): SubagentCompletion | undefined;
     getLastAssistantText(): string | undefined;
+    /** Cumulative SDK session cost, including compacted history. */
+    getSessionCost?(): number | undefined;
 }
 
 export interface ChildSessionFactory {

@@ -12,6 +12,10 @@ const updateInputArea = mainSource.slice(
     mainSource.indexOf('function updateInputArea(): void'),
     mainSource.indexOf('function renderCacheChip'),
 );
+const deepSeekUsageRenderer = mainSource.slice(
+    mainSource.indexOf('function renderDeepSeekUsage(): string'),
+    mainSource.indexOf('function findLastDeepSeekTurnUsage'),
+);
 
 function escapeRegex(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -110,6 +114,14 @@ describe('split chat footer layout', () => {
         expect(detailsTemplate).not.toContain('id="btn-attach-file"');
         expect(detailsTemplate).not.toContain('footer-model');
         expect(detailsTemplate).not.toContain('id="btn-send"');
+    });
+
+    it('keeps the DeepSeek spend footer concise and context-aware', () => {
+        expect(deepSeekUsageRenderer).not.toContain('footer-codex-plan');
+        expect(deepSeekUsageRenderer).not.toContain('Pi est. today');
+        expect(deepSeekUsageRenderer).not.toContain('Estimated today in Pi Code');
+        expect(deepSeekUsageRenderer).not.toMatch(/footer-codex-segment[^\n]*\bleft\b/);
+        expect(deepSeekUsageRenderer).toContain('>today ${escHtml(formatUsdAmount(snap.todayCost))}');
     });
 
     it('starts details expanded and keeps the toggle state accessible', () => {

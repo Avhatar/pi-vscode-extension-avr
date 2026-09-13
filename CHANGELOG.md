@@ -8,9 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-- Chat controls are split into two compact rows: attachment, model, details toggle, and send/stop stay with the prompt, while cache, thinking, account usage, attachments, and context move into a collapsible details bar that starts at the prompt width, grows to fit its contents, and can use nearly the full panel width instead of hiding data.
+- DeepSeek's footer now rounds monetary values to at most two decimal places and shows only the balance, last-turn cost, and today's cost, without repeating the selected provider or adding redundant `left`, `Pi`, or `est.` labels.
 
-## [0.72.1] - 2026-09-12
+### Fixed
+- DeepSeek's daily Pi Code estimate now includes child-agent runs and context compactions instead of counting only the parent conversation; resumed, failed, and cancelled child runs contribute only the cost incurred during that invocation.
+
+## [0.72.1] - 2026-09-13
 
 ### Added
 - DeepSeek V4.1 Flash is now offered in the model picker. DeepSeek released it as `deepseek-flash` on 10 September 2026, after the bundled catalog was generated, so Pi Code adds the model itself — with image input and the published prices — until a Pi SDK release carries it.
@@ -18,6 +21,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The context chip in the chat footer turns yellow once the conversation passes the point where the selected model switches to its more expensive long-context tier, and its tooltip names that threshold and suggests compacting to return below it. The threshold is read from the model's own price table, so it follows whatever your provider charges rather than a fixed number.
 
 ### Changed
+- Chat controls are split into two compact rows: attachment, model, details toggle, and send/stop stay with the prompt, while cache, thinking, account usage, attachments, and context move into a collapsible details bar that starts at the prompt width, grows to fit its contents, and can use nearly the full panel width instead of hiding data.
 - Reloading the window no longer leaves the Pi Code panel blank while the agent warms up. With `pi-code.prewarm.full` enabled the extension used to hold its own activation until the whole session was ready, so the sidebar, the commands and the chat panels only appeared seconds later and the window looked frozen. The warm-up now runs in the background: everything is usable immediately, and the first chat still opens fast once it finishes.
 - Starting a session is faster. The stored API keys for every known provider were read from the credential store one after another, and that chain was the single largest cost of bringing a session up; they are now read together.
 - Claude compatibility can no longer stall a chat by repeatedly interrupting the agent. When a project carries many directory-scoped skills or rules, each matching tool call was blocked so the agent could review the resources first and retry — and with enough of them the agent spent its time being interrupted rather than working, with nothing on screen explaining why. After three interruptions in a row it now stops interrupting for the rest of the session: resources are still added to context, but tool calls run through. The chat says when this happens, and the reason is written to the Pi Code output channel.

@@ -87,6 +87,8 @@ function createHarness() {
         reportAgentError: vi.fn(),
         reportAgentNotice: vi.fn(),
         showAutoRetry: vi.fn(),
+        compactionStarted: vi.fn(),
+        compactionEnded: vi.fn(),
         logTurnEnd: vi.fn(),
         sweepPendingTools: vi.fn(),
         completeAgentEndAccounting: vi.fn(async () => undefined),
@@ -386,6 +388,28 @@ describe('portable ChatHost', () => {
 
         expect(eventEffects.notifyTurnCompletion).toHaveBeenCalledOnce();
         expect(order).toEqual(['reserve', 'state:tab-1', 'event', 'dispatch']);
+    });
+
+    it('forwards compaction boundaries for host-specific accounting', async () => {
+        const { host, eventEffects } = createHarness();
+        const tab = createTab('tab-1') as any;
+        host.register(tab, { activate: true });
+        const endEvent = {
+            type: 'compaction_end',
+            aborted: false,
+            willRetry: false,
+            result: { usage: { cost: { total: 0.189 } } },
+        };
+
+        await host.handleEvent(tab, { type: 'compaction_start', reason: 'manual' });
+        await host.handleEvent(tab, endEvent);
+
+        expect(eventEffects.compactionStarted).toHaveBeenCalledWith(tab, false);
+        expect(eventEffects.compactionEnded).toHaveBeenCalledWith(tab, endEvent);
+
+        tab.agentStartTime = 42;
+        await host.handleEvent(tab, { type: 'compaction_start', reason: 'threshold' });
+        expect(eventEffects.compactionStarted).toHaveBeenLastCalledWith(tab, true);
     });
 
     it('releases the queue when a compaction outside a run ends', async () => {

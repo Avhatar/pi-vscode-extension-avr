@@ -25,6 +25,7 @@ class BoundaryChild implements ChildSessionHandle {
     private readonly listeners = new Set<(event: ChildSessionEvent) => void>();
     private readonly finalText = 'Implemented the requested change and verified the final diff.';
     private completion: SubagentCompletion | undefined;
+    private sessionCost = 0;
 
     constructor(
         readonly model: AvailableModel,
@@ -39,6 +40,7 @@ class BoundaryChild implements ChildSessionHandle {
 
     async prompt(): Promise<void> {
         for (let turn = 0; turn < this.turns; turn += 1) {
+            this.sessionCost += 0.01;
             for (const listener of [...this.listeners]) {
                 listener({
                     type: 'turn-ended',
@@ -62,6 +64,7 @@ class BoundaryChild implements ChildSessionHandle {
     dispose(): void {}
     getCompletion(): SubagentCompletion | undefined { return this.completion; }
     getLastAssistantText(): string | undefined { return this.finalText; }
+    getSessionCost(): number { return this.sessionCost; }
 }
 
 /** A child that finishes and is stopped in the same tick — the delivered result
@@ -118,12 +121,18 @@ describe('subagent max-turn completion boundary', () => {
 
     it('still aborts when the last allowed turn requests another tool', async () => {
         const coordinator = new SubagentCoordinator(1);
+        const usageEvents: any[] = [];
         const manager = new SubagentManager(coordinator, new BoundaryFactory(true), {
             parentSessionId: 'parent',
             createAgentId: () => 'tool-loop-child',
+            onUsageEvent: (event) => usageEvents.push(event),
         });
 
         await expect(manager.runForeground(spec())).rejects.toMatchObject({ reason: 'max-turns' });
+        expect(usageEvents).toEqual([
+            expect.objectContaining({ type: 'started', agentId: 'tool-loop-child', sessionCost: 0 }),
+            expect.objectContaining({ type: 'ended', agentId: 'tool-loop-child', cost: 0.01 }),
+        ]);
         await manager.dispose();
         coordinator.dispose();
     });

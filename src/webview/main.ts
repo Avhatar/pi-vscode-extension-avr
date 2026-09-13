@@ -1142,20 +1142,20 @@ function renderDeepSeekUsage(): string {
     if (state.model?.provider !== 'deepseek') return '';
     const snap = state.deepSeekUsage;
     if (!snap && state.deepSeekUsageError) {
-        return `<span class="footer-codex footer-codex--error footer-deepseek" title="${escAttr(state.deepSeekUsageError)}">DeepSeek &middot; unavailable</span>`;
+        return `<span class="footer-codex footer-codex--error footer-deepseek" title="${escAttr(state.deepSeekUsageError)}">unavailable</span>`;
     }
     if (!snap) {
-        return '<span class="footer-codex footer-codex--pending footer-deepseek" title="DeepSeek balance is loading">DeepSeek &middot; &hellip;</span>';
+        return '<span class="footer-codex footer-codex--pending footer-deepseek" title="DeepSeek balance is loading">&hellip;</span>';
     }
 
     const balance = snap.balanceInfos.find((candidate) => candidate.currency.toUpperCase() === 'USD');
     if (!balance) {
-        return '<span class="footer-codex footer-codex--error footer-deepseek" title="This DeepSeek account did not return a USD balance">DeepSeek &middot; USD unavailable</span>';
+        return '<span class="footer-codex footer-codex--error footer-deepseek" title="This DeepSeek account did not return a USD balance">USD unavailable</span>';
     }
 
     if (!snap.isAvailable) {
         const title = `DeepSeek reports insufficient available balance. Last update: ${formatAge(Math.max(0, Math.round((Date.now() - snap.capturedAt) / 1000)))} ago`;
-        return `<span class="footer-codex footer-codex--error footer-deepseek" title="${escAttr(title)}">DeepSeek &middot; balance unavailable</span>`;
+        return `<span class="footer-codex footer-codex--error footer-deepseek" title="${escAttr(title)}">balance unavailable</span>`;
     }
 
     const lastTurn = findLastDeepSeekTurnUsage();
@@ -1165,7 +1165,7 @@ function renderDeepSeekUsage(): string {
         `Total balance: ${formatUsdAmount(balance.totalBalance)}`,
         `Granted balance: ${formatUsdAmount(balance.grantedBalance)}`,
         `Topped-up balance: ${formatUsdAmount(balance.toppedUpBalance)}`,
-        `Today in Pi Code (${snap.todayDate}): ${formatUsdAmount(snap.todayCost)}`,
+        `Today (${snap.todayDate}): ${formatUsdAmount(snap.todayCost)}`,
     ];
     if (lastTurn) {
         tooltipLines.push(`Last completed turn in this chat: ${formatUsdAmount(lastTurn.turnCost)}`);
@@ -1174,8 +1174,7 @@ function renderDeepSeekUsage(): string {
     tooltipLines.push(`Last balance update: ${formatAge(ageSec)} ago`);
 
     const segments = [
-        '<span class="footer-codex-plan">DeepSeek</span>',
-        `<span class="footer-codex-segment">${escHtml(formatUsdAmount(balance.totalBalance))} left</span>`,
+        `<span class="footer-codex-segment">${escHtml(formatUsdAmount(balance.totalBalance))}</span>`,
         `<span class="footer-codex-segment">last ${escHtml(lastText)}</span>`,
         `<span class="footer-codex-segment">today ${escHtml(formatUsdAmount(snap.todayCost))}</span>`,
     ];

@@ -145,10 +145,24 @@ export async function activate(context: vscode.ExtensionContext) {
         context.subscriptions.push(
             context.secrets.onDidChange(async (e) => {
                 if (e.key.startsWith('pi-code.apiKey.')) {
-                    await reloadCredentials();
-                    await refreshModelRuntime((message) => outputChannel.appendLine(message));
-                    notifyAuthChanged(e.key.slice('pi-code.apiKey.'.length));
-                    outputChannel.appendLine(`Credentials reloaded after change to ${e.key}`);
+                    const providerId = e.key.slice('pi-code.apiKey.'.length);
+                    const deepSeekUsage = providerId === 'deepseek'
+                        ? getDeepSeekUsageStore()
+                        : undefined;
+                    deepSeekUsage?.beginCredentialChange();
+                    let credentialChangeEnded = false;
+                    try {
+                        await reloadCredentials();
+                        await refreshModelRuntime((message) => outputChannel.appendLine(message));
+                        // End the guarded transition before notifying consumers:
+                        // the DeepSeek listener immediately refreshes the new account.
+                        deepSeekUsage?.endCredentialChange();
+                        credentialChangeEnded = true;
+                        notifyAuthChanged(providerId);
+                        outputChannel.appendLine(`Credentials reloaded after change to ${e.key}`);
+                    } finally {
+                        if (!credentialChangeEnded) deepSeekUsage?.endCredentialChange();
+                    }
                 }
             }),
         );
