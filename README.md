@@ -19,10 +19,11 @@ the next handout; `release-state.json` records the last version actually handed
 to users. The notes ship inside the VSIX as the Marketplace Changelog tab and
 are what the in-chat `/changelog` command opens.
 
-**0.72.1 highlights:** GPT-6 Astra and DeepSeek V4.1 Flash, account-aware Codex
+**0.73.0 highlights:** GPT-6 Astra and DeepSeek V4.1 Flash, account-aware Codex
 context limits, long-context pricing warnings, peak-aware DeepSeek spend
-estimates, a compact collapsible context-and-usage footer, faster startup, and
-reliable message queuing during compaction.
+estimates that include child agents and compaction, a compact collapsible
+context-and-usage footer, faster startup, and reliable message queuing during
+compaction.
 
 [CHANGELOG.md](CHANGELOG.md) is the per-build history for contributors. Most
 of the versions it stamps are only ever installed locally, so it is excluded
@@ -155,7 +156,7 @@ Each chat panel has its own persistent task list that the agent can manage via a
 Token usage and context window utilization are displayed in both the chat footer and the status bar tooltip. The footer's context chip turns yellow above the selected model's more expensive long-context threshold. Its tooltip names the threshold and suggests `/compact` to reduce context. The warning follows the model's price table, not a fixed token count; GPT-6 Astra on Codex is exempt from its direct-API long-context multiplier and does not show that warning.
 
 ### DeepSeek Balance and Spend
-DeepSeek chats show the remaining USD balance, last-turn cost, and today's Pi Code spend. Last-turn and daily estimates use the corrected Flash and V4 Pro prices and account for double peak-hour rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. The rate is selected at turn start, so a turn spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session cost remains the SDK's base-rate total.
+DeepSeek chats show the remaining USD balance, last-turn cost, and today's Pi Code spend. Last-turn and daily estimates use the corrected Flash and V4 Pro prices and account for double peak-hour rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. Daily spend includes parent turns, child-agent invocations, and context compactions; resumed, failed, and cancelled child runs contribute only the cost incurred during that invocation. The rate is selected at turn start, so a turn spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session cost remains the SDK's base-rate total.
 
 ### User Message Glow
 User messages in the chat have a subtle colored glow outline for visual distinction. The color and opacity are configurable via `pi-code.userMessageGlowColor` and `pi-code.userMessageGlowOpacity` settings, allowing you to customize or disable the effect.

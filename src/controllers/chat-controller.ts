@@ -752,7 +752,7 @@ export class ChatController implements vscode.Disposable {
                 showAutoRetry: (event) => {
                     const delaySec = Math.max(1, Math.round((event.delayMs ?? 0) / 1000));
                     const reason = trimErrorForStatus(event.errorMessage);
-                    const text = `Pi: rate limited, retry ${event.attempt}/${event.maxAttempts} in ${delaySec}s — ${reason}`;
+                    const text = `Pi: provider request failed; retry ${event.attempt}/${event.maxAttempts} in ${delaySec}s — ${reason}`;
                     vscode.window.setStatusBarMessage(text, (delaySec + 2) * 1000);
                 },
                 compactionStarted: (tab, insideAgentRun) => {
@@ -1014,10 +1014,20 @@ export class ChatController implements vscode.Disposable {
         // reload gets its history's footers and breakdowns back.
         this._chatService.restoreTurnMetrics(tab);
         const unsubs: (() => void)[] = [];
+        // SDK listeners are synchronous, while our host reducer includes async
+        // provider accounting at agent_end. Serialize per tab so a later
+        // agent_settled cannot overtake that work and strand the message queue.
+        let eventTail = Promise.resolve();
 
         unsubs.push(
             tab.session.events.onAll((event) => {
-                void this._handleTabEvent(tab, event);
+                eventTail = eventTail
+                    .then(() => this._handleTabEvent(tab, event))
+                    .catch((error) => {
+                        this._outputChannel.appendLine(
+                            `[event handler error] tab=${tab.id} type=${event.type}: ${String(error)}`,
+                        );
+                    });
             }),
         );
 

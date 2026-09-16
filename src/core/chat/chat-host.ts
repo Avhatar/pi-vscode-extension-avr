@@ -420,15 +420,9 @@ export class ChatHost<TTab extends ChatHostTab> {
             this._options.effects.tabsChanged();
         }
 
-        if (event.type === 'message_update'
-            && event.assistantMessageEvent?.type === 'error'
-            && event.assistantMessageEvent.reason === 'error') {
-            eventEffects?.reportAgentError?.(
-                tab,
-                event.assistantMessageEvent.error?.errorMessage,
-            );
-        }
-
+        // Provider stream errors are classified at agent_end, where the SDK's
+        // `willRetry` flag is available. Reporting the earlier message_update
+        // would flash a terminal error even though an automatic retry is next.
         if (event.type === 'auto_retry_start') eventEffects?.showAutoRetry?.(event);
 
         if (event.type === 'compaction_start') {
@@ -454,7 +448,7 @@ export class ChatHost<TTab extends ChatHostTab> {
         if (event.type === 'agent_end') {
             runtime.session.markTurnCompleted?.();
             const lastAssistant = findLastAssistantMessage(runtime.session.getMessages());
-            if (!runtime.errorReportedThisRun && lastAssistant) {
+            if (!event.willRetry && !runtime.errorReportedThisRun && lastAssistant) {
                 const issue = classifyAssistantTurnIssue(lastAssistant);
                 if (issue?.kind === 'provider-error') {
                     eventEffects?.reportAgentError?.(
@@ -479,7 +473,7 @@ export class ChatHost<TTab extends ChatHostTab> {
             );
             const accounting = await eventEffects?.completeAgentEndAccounting?.(tab);
             this.chat.completeAgentEnd(runtime, projection, accounting);
-            if (tab.id === this.activeTabId) {
+            if (tab.id === this.activeTabId && !event.willRetry) {
                 eventEffects?.streamingContextChanged?.(false);
             }
             this._options.effects.persistTabs();
@@ -492,6 +486,9 @@ export class ChatHost<TTab extends ChatHostTab> {
 
         if (event.type === 'agent_settled') {
             const completion = this.chat.settleAgent(runtime);
+            if (tab.id === this.activeTabId) {
+                eventEffects?.streamingContextChanged?.(false);
+            }
             if (completion) {
                 eventEffects?.notifyTurnCompletion?.(tab, completion);
                 if (tab.id !== this.activeTabId) {
@@ -531,7 +528,8 @@ export class ChatHost<TTab extends ChatHostTab> {
 
         eventEffects.emitAgentEvent(tab.id, safeSerialize(event));
 
-        if (shouldSyncStateForEvent(event.type)) {
+        if (shouldSyncStateForEvent(event.type)
+            && !(event.type === 'agent_settled' && queuedDispatchReserved)) {
             if (event.type !== 'message_end') {
                 this._options.effects.publishState(tab.id);
                 if (tab.id !== this.activeTabId

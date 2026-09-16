@@ -23,6 +23,7 @@ import { acquireSessionLock } from '../../core/session/session-lock-recovery';
 export const CHILD_SAFE_TOOLS = ['read', 'grep', 'find', 'ls', 'edit', 'write'] as const;
 export const READ_ONLY_CHILD_TOOLS = CHILD_SAFE_TOOLS.slice(0, 4);
 const CHILD_SAFE_TOOL_SET = new Set<string>(CHILD_SAFE_TOOLS);
+const DISPLAY_ERROR_LIMIT = 200;
 
 /**
  * Shell access for children is a separate capability grant, not part of the
@@ -189,6 +190,7 @@ export class PiChildSessionFactory implements ChildSessionFactory {
 
         let completion: SubagentCompletion | undefined;
         let lastAssistantText: string | undefined;
+        let finalProviderError: string | undefined;
         const listeners = new Set<(event: ChildSessionEvent) => void>();
         const emit = (event: ChildSessionEvent): void => {
             for (const listener of listeners) {
@@ -222,6 +224,10 @@ export class PiChildSessionFactory implements ChildSessionFactory {
                 customTools: [completionTool as any, ...contributedTools as any[]],
             }));
             const unsubscribe = session.subscribe((event) => {
+                if (event.type === 'turn_start') finalProviderError = undefined;
+                if (event.type === 'turn_end') {
+                    finalProviderError = extractAssistantProviderError((event as any).message);
+                }
                 const mapped = mapSessionEvent(event);
                 if (!mapped) return;
                 if (mapped.type === 'turn-ended' && mapped.assistantText) lastAssistantText = mapped.assistantText;
@@ -243,6 +249,7 @@ export class PiChildSessionFactory implements ChildSessionFactory {
                 listeners,
                 () => completion ? cloneCompletion(completion) : undefined,
                 () => lastAssistantText,
+                () => finalProviderError,
                 async () => {
                     let firstError: unknown;
                     context.signal.removeEventListener('abort', abortFromSignal);
@@ -269,6 +276,7 @@ class PiChildSessionHandle implements ChildSessionHandle {
         private readonly listeners: Set<(event: ChildSessionEvent) => void>,
         private readonly completion: () => SubagentCompletion | undefined,
         private readonly lastAssistantText: () => string | undefined,
+        private readonly finalProviderError: () => string | undefined,
         private readonly cleanup: () => Promise<void>,
     ) {}
     private disposePromise: Promise<void> | undefined;
@@ -310,6 +318,10 @@ class PiChildSessionHandle implements ChildSessionHandle {
         return this.lastAssistantText();
     }
 
+    getFinalProviderError(): string | undefined {
+        return this.finalProviderError();
+    }
+
     getSessionCost(): number | undefined {
         const cost = this.session.getSessionStats?.().cost;
         return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0
@@ -320,6 +332,8 @@ class PiChildSessionHandle implements ChildSessionHandle {
 
 function mapSessionEvent(event: AgentSessionEvent): ChildSessionEvent | undefined {
     switch (event.type) {
+        case 'turn_start':
+            return { type: 'provider-waiting' };
         case 'turn_end': {
             const message = (event as any).message;
             return {
@@ -347,12 +361,37 @@ function mapSessionEvent(event: AgentSessionEvent): ChildSessionEvent | undefine
             return {
                 type: 'retrying',
                 attempt: event.attempt,
+                maxAttempts: event.maxAttempts,
                 delayMs: event.delayMs,
-                error: event.errorMessage,
+                error: boundDisplayError(event.errorMessage),
+            };
+        case 'auto_retry_end':
+            return {
+                type: 'retry-finished',
+                success: event.success,
+                attempt: event.attempt,
+                ...(event.finalError ? { finalError: boundDisplayError(event.finalError) } : {}),
             };
         default:
             return undefined;
     }
+}
+
+function extractAssistantProviderError(message: any): string | undefined {
+    return message?.role === 'assistant'
+        && message.stopReason === 'error'
+        && typeof message.errorMessage === 'string'
+        ? message.errorMessage
+        : undefined;
+}
+
+function boundDisplayError(value: string | undefined): string | undefined {
+    if (!value) return undefined;
+    const normalized = value.replace(/\s+/g, ' ').trim();
+    if (!normalized) return undefined;
+    return normalized.length <= DISPLAY_ERROR_LIMIT
+        ? normalized
+        : `${normalized.slice(0, DISPLAY_ERROR_LIMIT - 1)}…`;
 }
 
 function extractAssistantText(message: any): string | undefined {

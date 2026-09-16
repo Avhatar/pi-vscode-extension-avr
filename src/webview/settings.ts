@@ -94,8 +94,8 @@ function render(data: SettingsData): void {
             { value: 'medium', label: 'Medium' },
             { value: 'high', label: 'High' },
             { value: 'xhigh', label: 'Extra High' },
-            { value: 'max', label: 'Max (GPT-5.6 / adaptive Claude only)' },
-        ], 'How verbose the agent\'s chain-of-thought should be by default. Max is only natively supported by GPT-5.6 and adaptive Claude models.'),
+            { value: 'max', label: 'Max' },
+        ], 'How verbose the agent\'s chain-of-thought should be by default. Unsupported levels are adjusted to the nearest level available for the selected model.'),
     ]));
 
     container.appendChild(buildSection('Tool Execution', [

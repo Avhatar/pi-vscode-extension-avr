@@ -1,5 +1,5 @@
 import { marked } from 'marked';
-import type { ClientMessage, ServerMessage, SerializedAgentState, FileChangeInfo, TabInfo, SkillInfo, CodexUsageSnapshot, DeepSeekUsageSnapshot, ImageAttachment, FileAttachment, WorkspaceFileSuggestion, PendingToolInfo, TranscriptPage } from '../shared/protocol';
+import type { ClientMessage, ServerMessage, SerializedAgentState, FileChangeInfo, TabInfo, SkillInfo, CodexUsageSnapshot, DeepSeekUsageSnapshot, ImageAttachment, FileAttachment, WorkspaceFileSuggestion, PendingToolInfo, ProviderActivity, TranscriptPage, ModelInfo } from '../shared/protocol';
 import { getCacheCapability } from '../shared/cache-info';
 import { isCodexUsageStale, selectCodexUsageBucket } from '../shared/codex-usage';
 import { formatUsdAmount } from '../shared/deepseek-usage';
@@ -37,6 +37,9 @@ import {
     type ClientTranscriptState,
 } from './transcript-state';
 import { decideInputSubmit, isCompactCommandText } from './input-submit-policy';
+import { getTurnOutcomeNotice, type TurnOutcomeNotice } from './turn-outcome-notice';
+import { shouldAutoLoadOlderTranscript } from './transcript-autoload';
+import { getThinkingLevelOptions } from './thinking-level-options';
 
 declare function acquireVsCodeApi(): {
     postMessage(message: unknown): void;
@@ -204,10 +207,11 @@ const state: {
     messages: any[];
     isStreaming: boolean;
     isCompacting: boolean;
-    model?: { provider: string; id: string; name?: string; supportsImages?: boolean };
+    model?: ModelInfo;
     thinkingLevel?: string;
     tools: string[];
     pendingTools: PendingToolInfo[];
+    providerActivity?: ProviderActivity;
     sessionId?: string;
     sessionName?: string;
     streamingText: string;
@@ -220,7 +224,7 @@ const state: {
     fileChanges: FileChangeInfo[];
     fileUndoViewEnabled: boolean;
     rollbackPoint: number | null;
-    availableModels: any[];
+    availableModels: ModelInfo[];
     modelsLoaded: boolean;
     recentModels: { provider: string; id: string; name?: string; supportsImages?: boolean }[];
     favoriteModels: Set<string>;
@@ -447,6 +451,7 @@ function applyStateSync(s: SerializedAgentState): void {
     state.thinkingLevel = s.thinkingLevel;
     state.tools = s.tools ?? [];
     state.pendingTools = s.pendingTools ?? [];
+    state.providerActivity = s.providerActivity;
     state.sessionId = s.sessionId;
     state.sessionName = s.sessionName;
     state.contextUsage = s.contextUsage;
@@ -544,8 +549,43 @@ function handleAgentEvent(event: any): void {
             updateInputArea();
             updateStreamingUI();
             break;
+        case 'turn_start':
+            state.providerActivity = { kind: 'waiting', startedAt: Date.now() };
+            reconcileTurnActivityIndicator();
+            break;
+        case 'message_start':
+            if (event.message?.role === 'assistant') {
+                state.providerActivity = undefined;
+                reconcileTurnActivityIndicator();
+            }
+            break;
+        case 'auto_retry_start': {
+            const startedAt = Date.now();
+            const delayMs = Number.isFinite(event.delayMs) ? Math.max(0, event.delayMs) : 0;
+            const attempt = Number.isInteger(event.attempt) && event.attempt > 0 ? event.attempt : 1;
+            const maxAttempts = Number.isInteger(event.maxAttempts) && event.maxAttempts >= attempt
+                ? event.maxAttempts
+                : attempt;
+            const reason = boundedActivityReason(event.errorMessage);
+            state.providerActivity = {
+                kind: 'retrying',
+                startedAt,
+                retryAt: startedAt + delayMs,
+                attempt,
+                maxAttempts,
+                ...(reason ? { reason } : {}),
+            };
+            state.isStreaming = true;
+            reconcileTurnActivityIndicator();
+            updateInputArea();
+            break;
+        }
+        case 'auto_retry_end':
+            state.providerActivity = undefined;
+            reconcileTurnActivityIndicator();
+            break;
         case 'agent_end':
-            state.isStreaming = false;
+            state.isStreaming = event.willRetry === true;
             state.streamingText = '';
             state.streamingThinking = '';
             state.isThinking = false;
@@ -564,6 +604,12 @@ function handleAgentEvent(event: any): void {
             // in the common path, but this guards against reorderings.
             sweepStaleRunningTools();
             updateStreamingUI();
+            updateInputArea();
+            break;
+        case 'agent_settled':
+            state.providerActivity = undefined;
+            state.isStreaming = false;
+            reconcileTurnActivityIndicator();
             updateInputArea();
             break;
         case 'message_end':
@@ -1005,11 +1051,17 @@ function updateMessages(): void {
         userHasScrolled = true;
         pendingPinnedScrollTop = null;
     }
-    if (
-        transcriptState.hasMoreBefore
-        && !transcriptLoadInFlight
-        && container.scrollHeight <= container.clientHeight + 1
-    ) {
+    autoLoadOlderTranscriptIfNeeded(container);
+}
+
+function autoLoadOlderTranscriptIfNeeded(container: HTMLElement): void {
+    if (shouldAutoLoadOlderTranscript({
+        hasMoreBefore: transcriptState.hasMoreBefore,
+        loadInFlight: transcriptLoadInFlight,
+        documentVisible: document.visibilityState === 'visible',
+        scrollHeight: container.scrollHeight,
+        clientHeight: container.clientHeight,
+    })) {
         queueMicrotask(() => void loadOlderTranscript());
     }
 }
@@ -1263,9 +1315,11 @@ function updateInputArea(): void {
     if (input) {
         input.placeholder = state.isCompacting
             ? 'Compacting context; Enter queues...'
-            : state.isStreaming
-                ? 'Type; Enter queues, Ctrl+Enter steers, Esc stops...'
-                : 'Ask Pi anything...';
+            : state.providerActivity?.kind === 'retrying'
+                ? 'Retrying provider; Enter queues, Esc stops...'
+                : state.isStreaming
+                    ? 'Type; Enter queues, Ctrl+Enter steers, Esc stops...'
+                    : 'Ask Pi anything...';
     }
 
     const footer = document.querySelector('.input-footer');
@@ -1581,16 +1635,6 @@ function renderThinkingChip(): string {
     return `<span class="${cls}" title="${escAttr(tooltip)}">thinking: ${escHtml(level)}</span>`;
 }
 
-const THINKING_LEVELS: Array<{ value: string; label: string; desc: string }> = [
-    { value: 'off', label: 'Off', desc: 'No chain-of-thought.' },
-    { value: 'minimal', label: 'Minimal', desc: 'Shortest possible reasoning, fastest responses.' },
-    { value: 'low', label: 'Low', desc: 'Brief reasoning before each action.' },
-    { value: 'medium', label: 'Medium', desc: 'Balanced reasoning depth.' },
-    { value: 'high', label: 'High', desc: 'Deep reasoning, slower but more thorough.' },
-    { value: 'xhigh', label: 'Extra High', desc: 'Extended reasoning above High for hard problems.' },
-    { value: 'max', label: 'Max', desc: 'Deepest tier — natively supported only by GPT-5.6 and adaptive Claude.' },
-];
-
 function toggleThinkingPicker(): void {
     closeContextActionPicker();
     closeCacheModePicker();
@@ -1607,7 +1651,7 @@ function toggleThinkingPicker(): void {
     const picker = el('div', 'thinking-picker');
     picker.id = 'thinking-picker';
     const current = state.thinkingLevel ?? 'medium';
-    for (const opt of THINKING_LEVELS) {
+    for (const opt of getThinkingLevelOptions(state.model?.supportedThinkingLevels)) {
         const isActive = opt.value === current;
         const item = el('div', `cache-mode-item${isActive ? ' active' : ''}`);
         item.dataset.level = opt.value;
@@ -2362,6 +2406,8 @@ function renderMessage(msg: any, index: number, turnNumber?: number, isStickyPro
     // provider that returns no closing prose). Keep the turn summary reachable
     // instead of hiding it along with the empty message body.
     if (!thinking && !text && !toolStats) {
+        const outcomeNotice = getTurnOutcomeNotice(msg);
+        if (outcomeNotice) return buildTurnOutcomeNotice(outcomeNotice);
         const empty = el('div');
         empty.style.display = 'none';
         return empty;
@@ -2394,6 +2440,15 @@ function renderMessage(msg: any, index: number, turnNumber?: number, isStickyPro
         group.appendChild(toolStats);
     }
 
+    return group;
+}
+
+function buildTurnOutcomeNotice(notice: TurnOutcomeNotice): HTMLElement {
+    const group = el('div', 'message-group-system');
+    const row = el('div', `turn-outcome-notice turn-outcome-notice-${notice.kind}`);
+    row.setAttribute('role', 'status');
+    row.textContent = notice.message;
+    group.appendChild(row);
     return group;
 }
 
@@ -2571,22 +2626,35 @@ function countDiffStats(diff: string): { added: number; removed: number } {
     return { added, removed };
 }
 
+function boundedActivityReason(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const normalized = value.replace(/\s+/g, ' ').trim();
+    if (!normalized) return undefined;
+    return normalized.length > 240 ? `${normalized.slice(0, 239)}…` : normalized;
+}
+
 function removePreparingPlaceholder(): void {
     document.getElementById('preparing-placeholder')?.remove();
 }
 
-function showPreparingPlaceholder(labelText = 'Preparing next moves...'): void {
+function showPreparingPlaceholder(labelText = 'Preparing next moves...', explicitTitle?: string): void {
     const container = document.getElementById('streaming-message');
     if (!container) return;
-    const placeholderTitle = labelText === 'Compacting...'
+    const placeholderTitle = explicitTitle ?? (labelText === 'Compacting...'
         ? 'Compacting the conversation — summarising earlier turns to free up context.'
         : labelText.startsWith('Waiting for ')
             ? 'The parent agent is waiting for its foreground subagents to finish.'
-            : 'The agent is preparing its next move — choosing a tool, drafting an edit, or planning the next step.';
+            : 'The agent is preparing its next move — choosing a tool, drafting an edit, or planning the next step.');
+    const { labelText: stableLabel, elapsedText } = splitActivityLabel(labelText);
     const existing = document.getElementById('preparing-placeholder');
     if (existing) {
         const label = existing.querySelector('.preparing-label');
-        if (label) label.textContent = labelText;
+        if (label && label.textContent !== stableLabel) label.textContent = stableLabel;
+        const elapsed = existing.querySelector<HTMLElement>('.preparing-elapsed');
+        if (elapsed) {
+            elapsed.textContent = elapsedText;
+            elapsed.hidden = !elapsedText;
+        }
         existing.title = placeholderTitle;
         placePreparingPlaceholder(existing);
         return;
@@ -2594,14 +2662,29 @@ function showPreparingPlaceholder(labelText = 'Preparing next moves...'): void {
     const ph = el('div', 'preparing-placeholder');
     ph.id = 'preparing-placeholder';
     ph.title = placeholderTitle;
+    ph.setAttribute('role', 'status');
+    ph.setAttribute('aria-live', 'polite');
+    ph.setAttribute('aria-atomic', 'true');
     const spinner = el('span', 'preparing-spinner');
     spinner.setAttribute('aria-hidden', 'true');
     const label = el('span', 'preparing-label');
-    label.textContent = labelText;
+    label.textContent = stableLabel;
+    const elapsed = el('span', 'preparing-elapsed');
+    elapsed.textContent = elapsedText;
+    elapsed.hidden = !elapsedText;
+    elapsed.setAttribute('aria-hidden', 'true');
     ph.appendChild(spinner);
     ph.appendChild(label);
+    ph.appendChild(elapsed);
     placePreparingPlaceholder(ph);
     scrollToBottom();
+}
+
+function splitActivityLabel(text: string): { labelText: string; elapsedText: string } {
+    const marker = text.lastIndexOf(' · ');
+    return marker >= 0
+        ? { labelText: text.slice(0, marker), elapsedText: ` · ${text.slice(marker + 3)}` }
+        : { labelText: text, elapsedText: '' };
 }
 
 function placePreparingPlaceholder(placeholder: HTMLElement): void {
@@ -2615,10 +2698,10 @@ function placePreparingPlaceholder(placeholder: HTMLElement): void {
     }
 }
 
-function ensurePreparingPlaceholder(labelText: string): void {
+function ensurePreparingPlaceholder(labelText: string, title?: string): void {
     const container = document.getElementById('streaming-message');
     if (!container) return;
-    showPreparingPlaceholder(labelText);
+    showPreparingPlaceholder(labelText, title);
 }
 
 function reconcileTurnActivityIndicator(): void {
@@ -2631,13 +2714,25 @@ function reconcileTurnActivityIndicator(): void {
         hasStreamingText: state.streamingText.length > 0,
         pendingToolCount: state.pendingTools.length,
         pendingSubagentCount,
+        providerActivity: state.providerActivity,
+        modelLabel: state.model?.name ?? state.model?.id,
+        now: Date.now(),
     });
     if (label) {
-        ensurePreparingPlaceholder(label);
+        const title = state.providerActivity?.kind === 'retrying'
+            ? `The previous provider request failed and Pi is retrying automatically.${state.providerActivity.reason ? ` ${state.providerActivity.reason}` : ''}`
+            : state.providerActivity?.kind === 'waiting'
+                ? 'Pi is waiting for model response activity. This includes request preparation and provider processing time.'
+                : undefined;
+        ensurePreparingPlaceholder(label, title);
     } else {
         removePreparingPlaceholder();
     }
 }
+
+window.setInterval(() => {
+    if (state.providerActivity) reconcileTurnActivityIndicator();
+}, 1_000);
 
 // The "answer draft" is a persistent DOM node pinned to the bottom of
 // `#streaming-message`. It holds the streamed assistant thinking + text of the
@@ -3954,7 +4049,13 @@ function showModelPicker(): void {
         vscode.postMessage({ type: 'setModel', provider, modelId });
         const matched = state.availableModels.find(m => m.id === modelId && m.provider === provider);
         if (matched) {
-            state.model = { provider, id: modelId, name: matched.name ?? modelId, supportsImages: matched.supportsImages };
+            state.model = {
+                provider,
+                id: modelId,
+                name: matched.name ?? modelId,
+                supportsImages: matched.supportsImages,
+                supportedThinkingLevels: matched.supportedThinkingLevels,
+            };
             addToRecentModels(provider, modelId, matched.name ?? modelId, matched.supportsImages);
         }
         updateFooterModel();
@@ -4727,6 +4828,7 @@ function submitInput(options: { steerRequested: boolean }): void {
         text: input.value,
         isStreaming: state.isStreaming,
         isCompacting: state.isCompacting,
+        isRetrying: state.providerActivity?.kind === 'retrying',
         hasAttachments: currentImageAttachments.length > 0 || currentFileAttachments.length > 0,
         steerRequested: options.steerRequested,
     });
@@ -5826,6 +5928,14 @@ function hideInitialLoadingOverlay(): void {
     overlay.classList.add('hiding');
     setTimeout(() => overlay.remove(), 250);
 }
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    requestAnimationFrame(() => {
+        const messages = document.getElementById('messages');
+        if (messages) autoLoadOlderTranscriptIfNeeded(messages);
+    });
+});
 
 render();
 

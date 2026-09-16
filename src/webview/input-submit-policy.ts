@@ -5,6 +5,8 @@ export interface InputSubmitContext {
     readonly isStreaming: boolean;
     /** The session compacts its context, inside or outside a turn. */
     readonly isCompacting: boolean;
+    /** The SDK is between provider attempts, so there is no active turn to steer. */
+    readonly isRetrying: boolean;
     readonly hasAttachments: boolean;
     /** The user asked for mid-stream injection (Ctrl/Cmd+Enter). */
     readonly steerRequested: boolean;
@@ -34,7 +36,7 @@ export function isCompactCommandText(text: string): boolean {
  */
 export function decideInputSubmit(context: InputSubmitContext): InputSubmitDecision {
     const text = context.text.trim();
-    const busy = context.isStreaming || context.isCompacting;
+    const busy = context.isStreaming || context.isCompacting || context.isRetrying;
     if (!busy) return { kind: 'send' };
 
     if (isCompactCommandText(text)) {
@@ -50,6 +52,9 @@ export function decideInputSubmit(context: InputSubmitContext): InputSubmitDecis
                 message: 'Compaction is already running. Wait for it to finish before starting another one.',
             };
         }
+        // A normal live turn can be intentionally aborted and compacted, but a
+        // retry backoff has no active turn to replace. Queue it like other input.
+        if (context.isRetrying) return { kind: 'queue' };
         return { kind: 'compact' };
     }
 
@@ -64,6 +69,6 @@ export function decideInputSubmit(context: InputSubmitContext): InputSubmitDecis
 
     // Steering injects into the current turn; without a turn there is nothing to
     // inject into, so a compaction-time Ctrl+Enter queues like a plain Enter.
-    if (context.steerRequested && context.isStreaming) return { kind: 'steer' };
+    if (context.steerRequested && context.isStreaming && !context.isRetrying) return { kind: 'steer' };
     return { kind: 'queue' };
 }

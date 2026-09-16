@@ -64,4 +64,18 @@ describe('action timeline rail termination', () => {
 
         expect(rule).toMatch(/\bpadding\s*:\s*8px\s+16px\s+16px\s+48px\s*;/);
     });
+
+    it('respects reduced motion for provider-wait activity', () => {
+        expect(mainCss).toContain('@media (prefers-reduced-motion: reduce)');
+        expect(mainCss).toMatch(/\.preparing-spinner::after,\s*\.preparing-label\s*\{\s*animation:\s*none;/);
+    });
+
+    it('styles stopped-turn notices only with theme variables', () => {
+        const rule = ruleBodyContaining('.turn-outcome-notice');
+
+        expect(rule).toContain('var(--border)');
+        expect(rule).toContain('var(--input-bg)');
+        expect(rule).toContain('var(--vscode-descriptionForeground, var(--muted))');
+        expect(rule).not.toMatch(/#[0-9a-f]{3,8}/i);
+    });
 });

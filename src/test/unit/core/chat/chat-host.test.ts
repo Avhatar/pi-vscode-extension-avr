@@ -390,6 +390,49 @@ describe('portable ChatHost', () => {
         expect(order).toEqual(['reserve', 'state:tab-1', 'event', 'dispatch']);
     });
 
+    it('keeps retryable provider failures non-terminal until settlement', async () => {
+        const { host, chat, eventEffects } = createHarness();
+        const tab = createTab('tab-1') as any;
+        const providerError = {
+            role: 'assistant',
+            content: [],
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            stopReason: 'error',
+            errorMessage: 'Provider could not start processing within 900 seconds.',
+        };
+        tab.errorReportedThisRun = false;
+        tab.session.getMessages.mockReturnValue([providerError]);
+        tab.session.serializeState = vi.fn(() => ({
+            messages: [providerError],
+            isStreaming: true,
+            tools: [],
+        }));
+        host.register(tab, { activate: true });
+
+        await host.handleEvent(tab, { type: 'agent_end', willRetry: true });
+        expect(eventEffects.reportAgentError).not.toHaveBeenCalled();
+        expect(chat.reserveQueuedDispatch).not.toHaveBeenCalled();
+
+        await host.handleEvent(tab, {
+            type: 'auto_retry_start',
+            attempt: 1,
+            maxAttempts: 3,
+            delayMs: 2_000,
+            errorMessage: providerError.errorMessage,
+        });
+        expect(eventEffects.showAutoRetry).toHaveBeenCalledOnce();
+        expect(chat.reserveQueuedDispatch).not.toHaveBeenCalled();
+
+        tab.session.serializeState.mockReturnValue({ messages: [providerError], isStreaming: false, tools: [] });
+        await host.handleEvent(tab, { type: 'agent_end', willRetry: false });
+        expect(eventEffects.reportAgentError).toHaveBeenCalledWith(
+            tab,
+            providerError.errorMessage,
+            providerError,
+        );
+    });
+
     it('forwards compaction boundaries for host-specific accounting', async () => {
         const { host, eventEffects } = createHarness();
         const tab = createTab('tab-1') as any;

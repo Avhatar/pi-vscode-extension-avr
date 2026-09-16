@@ -1,4 +1,4 @@
-import type { TabInfo } from '../../shared/agent-protocol';
+import type { ProviderActivity, TabInfo } from '../../shared/agent-protocol';
 import { TabRegistry, type TabRemovalResult } from './tab-registry';
 
 export interface ApplicationTab {
@@ -7,6 +7,7 @@ export interface ApplicationTab {
     hasNotification: boolean;
     isStreamingLocal: boolean;
     isCompacting: boolean;
+    providerActivity?: ProviderActivity;
     disposeResources(): void | Promise<void>;
 }
 
@@ -48,7 +49,7 @@ export class ChatApplication<TTab extends ApplicationTab> {
     }
 
     isBusy(tab: TTab): boolean {
-        return tab.isStreamingLocal || tab.isCompacting;
+        return tab.isStreamingLocal || tab.isCompacting || tab.providerActivity !== undefined;
     }
 
     getTabInfos(): TabInfo[] {

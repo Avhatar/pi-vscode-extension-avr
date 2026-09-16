@@ -72,13 +72,29 @@ export async function refreshModelRuntime(log?: ModelMetadataLog): Promise<void>
     await prepareModelRuntime(runtime, log);
 }
 
+const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
 export function getAvailableModels(runtime: ModelRuntime): ModelInfo[] {
     return runtime.getAvailableSnapshot().map((model) => ({
         provider: String(model.provider),
         id: model.id,
         name: model.name,
         supportsImages: Array.isArray(model.input) ? model.input.includes('image') : undefined,
+        supportedThinkingLevels: getSupportedThinkingLevels(model),
     }));
+}
+
+/** Mirror the SDK capability projection so webviews never offer a level that the session will clamp. */
+function getSupportedThinkingLevels(model: {
+    reasoning?: boolean;
+    thinkingLevelMap?: Partial<Record<(typeof THINKING_LEVELS)[number], string | null>>;
+}): string[] {
+    if (!model.reasoning) return ['off'];
+    return THINKING_LEVELS.filter((level) => {
+        const mapped = model.thinkingLevelMap?.[level];
+        if (mapped === null) return false;
+        return level !== 'xhigh' && level !== 'max' || mapped !== undefined;
+    });
 }
 
 export function findModel(runtime: ModelRuntime, provider: string, modelId: string) {

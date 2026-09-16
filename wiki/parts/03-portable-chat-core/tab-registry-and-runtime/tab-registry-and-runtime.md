@@ -21,7 +21,7 @@ Invariants: **deterministic insertion order**; **at most one active tab**; **no 
 - Timing: `agentStartTime`, `totalTurnDurationMs`, `lastTurnEndAt`, `maxIdleGapMs`, bounded `toolDurations: Map<callId, durationMs>`, and three current-turn accumulators keyed by display name: `turnToolStats` (every own call), `turnDirectToolStats` (own calls minus the delegation wrapper), `turnChildToolStats` (calls made inside delegated runs). Non-tool time comes from `turnToolBusyMs` plus its `turnToolInFlight` / `turnToolBusySince` interval-union bookkeeping. Compaction is timed via `compactionStartedAt` into `turnCompactionMs` (inside the turn) or `pendingCompactionMs` (the pre-prompt overflow check, charged to the next turn).
 - Delegated-run timing: bounded `subagentStats: Map<agentId, SubagentStatEntry>` (rows mutated in place), `turnSubagentIds: Set<agentId>` (runs first seen during the current turn), `subagentTurnKey: Map<agentId, metaKey>` (which turn to re-persist when a run settles late), `pendingSubagentTools: Map<namespacedCallId, { startTime, name }>` (the name is resolved at tool start, where MCP-qualifying arguments are present).
 - Queue: `queuedMessages[]`, `queuedRetryHead`, `queuedRetryAttempts`.
-- Streaming flags: `isStreamingLocal`, `isCompacting`, `errorReportedThisRun`, `hasNotification`.
+- Streaming flags: `isStreamingLocal`, `isCompacting`, transient `providerActivity` (`waiting | retrying` until response activity or settlement), `errorReportedThisRun`, `hasNotification`.
 - Metadata: bounded `messageMeta: Map<assistantMetaKey, TabMessageMeta>` (including the optional completed-turn `toolStats` snapshot and the live `subagentStats` references), `turnNotificationGate`, `pendingTools: Map<callId, PendingToolInfo>`, Codex account-window baselines, the DeepSeek session-cost baseline, `deepSeekAccountGeneration`, `deepSeekStandaloneCompaction` (credential fingerprint, auth generation, and rate captured for an outside-run compaction), `deepSeekSubagentAccounting: Map<agentId, context>` (the same guard per live child invocation), `projectToolDefault`.
 - Cache: `cacheEffective`.
 
@@ -34,10 +34,10 @@ Two lifecycle methods matter. [`addSubscription(unsub)`](../../../../src/core/ch
 - `register(tab, options?)` — delegates to `tabs.register`; activates if requested.
 - `activate(tabId, options?)` — delegates to `tabs.activate`; optionally clears the `hasNotification` flag.
 - `remove(tabId)` — calls `tab.disposeResources()` first, then `tabs.remove`. This is the important ordering: dispose *before* dropping from the registry, so anything that needs to observe the disposal sees the tab still present.
-- `isBusy(tab)` — `isStreamingLocal || isCompacting`.
+- `isBusy(tab)` — `isStreamingLocal || isCompacting || providerActivity !== undefined`; retry backoff remains busy even after one attempt's `agent_end`.
 - `getTabInfos()` — projects registered tabs to `TabInfo[]` for `SerializedAgentState.tabs`.
 
-The `ApplicationTab` interface at [chat-application.ts:4](../../../../src/core/chat/chat-application.ts#L4) is the structural minimum: `id`, `name`, `hasNotification`, `isStreamingLocal`, `isCompacting`, `disposeResources(): Promise<void>`. Any concrete tab type must satisfy it.
+The `ApplicationTab` interface at [chat-application.ts:4](../../../../src/core/chat/chat-application.ts#L4) is the structural minimum: `id`, `name`, `hasNotification`, `isStreamingLocal`, `isCompacting`, optional `providerActivity`, `disposeResources(): Promise<void>`. Any concrete tab type must satisfy it.
 
 ## Keywords
 
@@ -98,7 +98,7 @@ The `ApplicationTab` interface at [chat-application.ts:4](../../../../src/core/c
 - **Rule — dispose before drop.** `ChatApplication.remove` calls `disposeResources()` *before* `tabs.remove`. Reversing the order means anything that iterates the registry during disposal (a listener listing sibling tabs, say) sees the tab already gone. Do not restructure.
 - **Rule — `unsubscribe()` rethrows the first error.** Do not swallow. If one subscription's disposal fails, subsequent ones still run, but the caller learns about it. Swallowing masks resource leaks.
 - **Pattern — insertion order is the canonical presentation order.** UI code that renders tabs (launcher, tab bar) should iterate `entries()` and trust the ordering. Do not re-sort at the UI layer.
-- **Pattern — `resetSessionProjection` is not `disposeResources`.** It clears transient state so the same tab can host a different session (e.g. `loadSession` from history). The managers (`session`, `diffManager`, `checkpointManager`) are recreated externally by the host after this call; the runtime does not.
+- **Pattern — `resetSessionProjection` is not `disposeResources`.** It clears transient state, including `providerActivity`, so the same tab can host a different session (e.g. `loadSession` from history). The managers (`session`, `diffManager`, `checkpointManager`) are recreated externally by the host after this call; the runtime does not.
 - **Pitfall — do not race active-tab pointer changes with UI updates.** The active pointer may transiently become `undefined` between `remove` and the next `activate`. UI code must handle the null case.
 - **Pattern — every `Map`-backed field starts empty and grows only within one tab.** No cross-tab sharing. Never introduce a static map indexed by session path.
 - **Note — `messageMeta` and `toolDurations` are no longer empty at start.** They are rehydrated from the session branch by `ChatService.restoreTurnMetrics`; see [chat-host-and-service](../chat-host-and-service/chat-host-and-service.md).

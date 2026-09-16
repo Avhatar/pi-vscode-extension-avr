@@ -133,7 +133,9 @@ describe('portable ChatService event and state projection', () => {
         });
 
         expect(state).toMatchObject({
-            isStreaming: false,
+            // The SDK remains authoritative during retry/backoff even after the
+            // local agent_end projection has closed.
+            isStreaming: true,
             isCompacting: true,
             fileChanges: tab.diffManager.fileChanges,
             rollbackPoint: 1,
@@ -175,6 +177,54 @@ describe('portable ChatService event and state projection', () => {
             },
         });
         expect(tab.cacheEffective).toBe('long');
+    });
+
+    it('projects provider waiting and retry activity until settlement', () => {
+        let clock = 10_000;
+        const service = new ChatService({ now: () => clock });
+        const tab = createTab();
+
+        service.reduceEvent(tab, { type: 'turn_start' });
+        expect(tab.providerActivity).toEqual({ kind: 'waiting', startedAt: 10_000 });
+
+        clock = 15_000;
+        service.reduceEvent(tab, {
+            type: 'auto_retry_start',
+            attempt: 2,
+            maxAttempts: 3,
+            delayMs: 2_000,
+            errorMessage: `Timed out ${'with a long provider diagnostic '.repeat(30)}`,
+        });
+        expect(tab.providerActivity).toMatchObject({
+            kind: 'retrying',
+            startedAt: 15_000,
+            retryAt: 17_000,
+            attempt: 2,
+            maxAttempts: 3,
+        });
+        expect(tab.providerActivity?.kind === 'retrying'
+            ? tab.providerActivity.reason?.length
+            : undefined).toBeLessThanOrEqual(240);
+
+        const retryState = service.buildState(tab, {
+            activeTabId: 'tab-1',
+            getTabs: () => [],
+            cacheMode: 'auto',
+            getCacheEffective: () => 'short',
+            getFileUndoViewEnabled: () => false,
+        });
+        expect(retryState.providerActivity).toEqual(tab.providerActivity);
+        expect(retryState.isStreaming).toBe(true);
+
+        clock = 17_000;
+        service.reduceEvent(tab, { type: 'turn_start' });
+        expect(tab.providerActivity).toEqual({ kind: 'waiting', startedAt: 17_000 });
+        service.reduceEvent(tab, { type: 'message_start', message: { role: 'assistant' } });
+        expect(tab.providerActivity).toBeUndefined();
+
+        service.reduceEvent(tab, { type: 'turn_start' });
+        service.settleAgent(tab);
+        expect(tab.providerActivity).toBeUndefined();
     });
 
     it('projects turn tool statistics and per-call durations onto the rendered messages', () => {

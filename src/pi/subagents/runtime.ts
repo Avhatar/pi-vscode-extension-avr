@@ -12,10 +12,12 @@ export interface SubagentCompletion {
 }
 
 export type ChildSessionEvent =
+    | { type: 'provider-waiting' }
     | { type: 'turn-ended'; assistantText?: string; hasToolCalls?: boolean }
     | { type: 'tool-started'; toolName: string; toolCallId: string; args?: unknown }
     | { type: 'tool-ended'; toolName: string; toolCallId: string; isError: boolean; args?: unknown }
-    | { type: 'retrying'; attempt: number; delayMs: number; error?: string }
+    | { type: 'retrying'; attempt: number; maxAttempts: number; delayMs: number; error?: string }
+    | { type: 'retry-finished'; success: boolean; attempt: number; finalError?: string }
     | { type: 'permission-wait'; toolName: string }
     | { type: 'completion'; completion: SubagentCompletion };
 
@@ -47,6 +49,8 @@ export interface ChildSessionHandle {
     dispose(): void | Promise<void>;
     getCompletion(): SubagentCompletion | undefined;
     getLastAssistantText(): string | undefined;
+    /** Raw provider error from the final settled assistant response, when it failed. */
+    getFinalProviderError?(): string | undefined;
     /** Cumulative SDK session cost, including compacted history. */
     getSessionCost?(): number | undefined;
 }

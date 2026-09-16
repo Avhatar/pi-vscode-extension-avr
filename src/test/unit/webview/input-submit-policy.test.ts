@@ -6,6 +6,7 @@ function context(overrides: Partial<Parameters<typeof decideInputSubmit>[0]> = {
         text: 'hello',
         isStreaming: false,
         isCompacting: false,
+        isRetrying: false,
         hasAttachments: false,
         steerRequested: false,
         ...overrides,
@@ -26,11 +27,16 @@ describe('webview input submit policy', () => {
             .toEqual({ kind: 'queue' });
     });
 
-    it('queues a compaction-time steer request because there is no turn to inject into', () => {
+    it('queues a compaction-time or retry-time steer request because there is no turn to inject into', () => {
         expect(decideInputSubmit(context({ isStreaming: true, steerRequested: true })))
             .toEqual({ kind: 'steer' });
         expect(decideInputSubmit(context({ isCompacting: true, steerRequested: true })))
             .toEqual({ kind: 'queue' });
+        expect(decideInputSubmit(context({
+            isStreaming: true,
+            isRetrying: true,
+            steerRequested: true,
+        }))).toEqual({ kind: 'queue' });
     });
 
     it('keeps /compact immediate while streaming and refuses a second concurrent one', () => {
@@ -38,6 +44,11 @@ describe('webview input submit policy', () => {
             .toEqual({ kind: 'compact' });
         expect(decideInputSubmit(context({ text: '/compact keep tests', isStreaming: true })))
             .toEqual({ kind: 'compact' });
+        expect(decideInputSubmit(context({
+            text: '/compact',
+            isStreaming: true,
+            isRetrying: true,
+        }))).toEqual({ kind: 'queue' });
 
         const rejected = decideInputSubmit(context({ text: '/compact', isCompacting: true }));
         expect(rejected.kind).toBe('reject');

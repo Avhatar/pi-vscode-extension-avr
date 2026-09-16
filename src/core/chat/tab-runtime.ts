@@ -4,6 +4,7 @@ import type {
     CodexTurnUsage,
     CodexUsageSnapshot,
     DeepSeekTurnUsage,
+    ProviderActivity,
 } from '../../shared/agent-protocol';
 import type { ProjectToolSelectionDefault } from '../../shared/project-tool-default';
 import type { SubagentStatEntry, ToolStatEntry } from '../../shared/tool-timing';
@@ -118,6 +119,8 @@ export class TabRuntime<
     queuedRetryAttempts: number;
     isStreamingLocal: boolean;
     isCompacting: boolean;
+    /** Current model wait/retry phase; cleared only when response activity starts or the run settles. */
+    providerActivity?: ProviderActivity;
     codexTurnBaseline?: CodexUsageSnapshot | null;
     codexTurnModelId?: string;
     deepSeekSessionCostBaseline?: number;
@@ -208,6 +211,7 @@ export class TabRuntime<
         this.queuedRetryAttempts = 0;
         this.isStreamingLocal = false;
         this.isCompacting = false;
+        this.providerActivity = undefined;
         this.errorReportedThisRun = false;
         this.lastTurnEndAt = 0;
         this.maxIdleGapMs = 0;
@@ -358,6 +362,7 @@ export class TabRuntime<
         this.totalTurnDurationMs = 0;
         this.isStreamingLocal = false;
         this.isCompacting = false;
+        this.providerActivity = undefined;
         this.deepSeekAccountGeneration = undefined;
         this.deepSeekStandaloneCompaction = undefined;
         this.deepSeekSubagentAccounting.clear();

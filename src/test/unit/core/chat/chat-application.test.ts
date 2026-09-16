@@ -82,7 +82,7 @@ describe('portable ChatApplication lifecycle', () => {
         const app = createApplication();
         const first = createTab('first');
         const second = createTab('second');
-        first.isStreamingLocal = true;
+        first.providerActivity = { kind: 'waiting', startedAt: 1_000 };
         second.isCompacting = true;
         second.hasNotification = true;
         app.register(first, { activate: true });

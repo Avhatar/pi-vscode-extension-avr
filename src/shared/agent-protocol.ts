@@ -145,6 +145,25 @@ export interface PendingToolInfo {
     args?: unknown;
 }
 
+/** Transient per-tab model activity reconstructed across panel attachment. */
+export type ProviderActivity =
+    | {
+        kind: 'waiting';
+        /** Host timestamp when this model turn began waiting for a response. */
+        startedAt: number;
+    }
+    | {
+        kind: 'retrying';
+        /** Host timestamp when the SDK scheduled this retry. */
+        startedAt: number;
+        /** Host timestamp when the retry backoff is expected to end. */
+        retryAt: number;
+        attempt: number;
+        maxAttempts: number;
+        /** Bounded display summary; complete diagnostics remain in logs/Raw Mode. */
+        reason?: string;
+    };
+
 export interface TranscriptItem {
     /** Stable within one session branch and suitable for client-side page merging. */
     id: string;
@@ -168,7 +187,7 @@ export interface TranscriptPage {
 export interface SerializedAgentState {
     /** Compact model context. The chat UI renders `transcript` when present. */
     messages: any[];
-    model?: { provider: string; id: string; name?: string; supportsImages?: boolean };
+    model?: ModelInfo;
     thinkingLevel?: string;
     isStreaming: boolean;
     isCompacting?: boolean;
@@ -177,6 +196,8 @@ export interface SerializedAgentState {
     tools: string[];
     /** In-flight tool calls needed to reconstruct transient cards after panel reattachment. */
     pendingTools?: PendingToolInfo[];
+    /** Current model wait/retry phase, if the logical run has not settled. */
+    providerActivity?: ProviderActivity;
     sessionId?: string;
     sessionName?: string;
     /** Absolute path to the persisted session file (used by webview panels for restoration). */
@@ -212,6 +233,8 @@ export interface ModelInfo {
     id: string;
     name?: string;
     supportsImages?: boolean;
+    /** Levels the selected model accepts without SDK clamping. */
+    supportedThinkingLevels?: string[];
 }
 
 export interface ImageAttachment {

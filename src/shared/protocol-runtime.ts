@@ -183,6 +183,7 @@ const ModelInfoSchema = Type.Object({
     id: Type.String(),
     name: Type.Optional(Type.String()),
     supportsImages: Type.Optional(Type.Boolean()),
+    supportedThinkingLevels: Type.Optional(Type.Array(Type.String())),
 }, StrictObject);
 const ContextUsageInfoSchema = Type.Object({
     tokens: Type.Union([Type.Number(), Type.Null()]),
@@ -215,6 +216,20 @@ const PendingToolInfoSchema = Type.Object({
     startTime: Type.Number(),
     args: Type.Optional(Type.Unknown()),
 }, StrictObject);
+const ProviderActivitySchema = Type.Union([
+    Type.Object({
+        kind: Type.Literal('waiting'),
+        startedAt: Type.Number({ minimum: 0 }),
+    }, StrictObject),
+    Type.Object({
+        kind: Type.Literal('retrying'),
+        startedAt: Type.Number({ minimum: 0 }),
+        retryAt: Type.Number({ minimum: 0 }),
+        attempt: Type.Integer({ minimum: 1 }),
+        maxAttempts: Type.Integer({ minimum: 1 }),
+        reason: Type.Optional(Type.String({ maxLength: 240 })),
+    }, StrictObject),
+]);
 const TaskStatusSchema = Type.Union([
     Type.Literal('pending'),
     Type.Literal('in_progress'),
@@ -311,6 +326,7 @@ const SerializedAgentStateSchema = Type.Object({
     errorMessage: Type.Optional(Type.String()),
     tools: Type.Array(Type.String()),
     pendingTools: Type.Optional(Type.Array(PendingToolInfoSchema)),
+    providerActivity: Type.Optional(ProviderActivitySchema),
     sessionId: Type.Optional(Type.String()),
     sessionName: Type.Optional(Type.String()),
     sessionPath: Type.Optional(Type.String()),
@@ -553,15 +569,20 @@ export function isAgentResponseEnvelope(value: unknown): value is AgentResponseE
     return Check(AgentResponseEnvelopeSchema, value);
 }
 
-function hasValidInterruptedTurnState(value: AgentServerMessage | ServerMessage): boolean {
-    if (value.type === 'stateSync' && value.state.interruptedTurn) {
-        return !value.state.isStreaming && !value.state.isCompacting;
+function hasValidAgentState(value: AgentServerMessage | ServerMessage): boolean {
+    if (value.type !== 'stateSync') return true;
+    const { state } = value;
+    if (state.interruptedTurn && (state.isStreaming || state.isCompacting)) return false;
+    if (state.providerActivity && !state.isStreaming) return false;
+    if (state.providerActivity?.kind === 'retrying') {
+        if (state.providerActivity.retryAt < state.providerActivity.startedAt) return false;
+        if (state.providerActivity.attempt > state.providerActivity.maxAttempts) return false;
     }
     return true;
 }
 
 export function isAgentServerMessage(value: unknown): value is AgentServerMessage {
-    return Check(AgentServerMessageSchema, value) && hasValidInterruptedTurnState(value as AgentServerMessage);
+    return Check(AgentServerMessageSchema, value) && hasValidAgentState(value as AgentServerMessage);
 }
 
 export function isVsCodeServerMessage(value: unknown): value is VsCodeServerMessage {
@@ -569,7 +590,7 @@ export function isVsCodeServerMessage(value: unknown): value is VsCodeServerMess
 }
 
 export function isServerMessage(value: unknown): value is ServerMessage {
-    return Check(ServerMessageSchema, value) && hasValidInterruptedTurnState(value as ServerMessage);
+    return Check(ServerMessageSchema, value) && hasValidAgentState(value as ServerMessage);
 }
 
 export function isAgentServerEventEnvelope(

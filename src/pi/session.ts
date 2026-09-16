@@ -816,14 +816,11 @@ export class PiSessionManager {
 
     async compact(customInstructions?: string): Promise<void> {
         if (!this._session) { throw new Error('Session not initialized'); }
-        this.markTurnStarted();
-        try {
-            await this._session.compact(customInstructions);
-            this.markTurnCompleted();
-        } catch (error) {
-            if (!this._session.isCompacting) this.markTurnCompleted();
-            throw error;
-        }
+        // Standalone compaction is session maintenance, not a model turn. The
+        // SDK emits compaction_end before this promise resolves, so lifecycle
+        // markers here would transiently classify every successful compact as
+        // an interrupted turn when that event publishes state.
+        await this._session.compact(customInstructions);
     }
 
     async abort(): Promise<void> {
@@ -930,6 +927,7 @@ export class PiSessionManager {
             id: m.id,
             name: m.name,
             supportsImages: Array.isArray(m.input) ? m.input.includes('image') : undefined,
+            supportedThinkingLevels: this._session?.getAvailableThinkingLevels(),
         };
     }
 
@@ -1125,6 +1123,7 @@ export class PiSessionManager {
                 id: model.id,
                 name: model.name,
                 supportsImages: Array.isArray((model as any).input) ? (model as any).input.includes('image') : undefined,
+                supportedThinkingLevels: s.getAvailableThinkingLevels(),
             } : undefined,
             thinkingLevel: s.thinkingLevel,
             isStreaming: s.isStreaming,
@@ -1575,7 +1574,10 @@ export class PiSessionManager {
     shutdown(): Promise<void> {
         if (this._shutdownPromise) return this._shutdownPromise;
         this._shutdownRequested = true;
-        if (this._turnLifecycleOpen || this._session?.isStreaming || this._session?.isCompacting) {
+        // Standalone compaction has no model turn to resume and no tool side
+        // effects. A compaction inside a real turn is already covered by the
+        // open lifecycle marker (or the SDK streaming state).
+        if (this._turnLifecycleOpen || this._session?.isStreaming) {
             this._sessionManager?.appendCustomEntry(
                 TURN_LIFECYCLE_CUSTOM_TYPE,
                 { status: 'interrupted' },

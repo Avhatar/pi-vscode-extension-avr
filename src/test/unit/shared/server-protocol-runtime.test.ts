@@ -17,7 +17,13 @@ const serverMessages: ServerMessage[] = [
         type: 'stateSync',
         state: {
             messages: [{ role: 'assistant', content: 'hello' }],
-            model: { provider: 'provider', id: 'model', name: 'Model', supportsImages: true },
+            model: {
+                provider: 'provider',
+                id: 'model',
+                name: 'Model',
+                supportsImages: true,
+                supportedThinkingLevels: ['off', 'low', 'high'],
+            },
             thinkingLevel: 'high',
             isStreaming: false,
             isCompacting: false,
@@ -112,7 +118,7 @@ const serverMessages: ServerMessage[] = [
     {
         type: 'models',
         models: [{ provider: 'provider', id: 'model', name: 'Model', supportsImages: true }],
-        current: { provider: 'provider', id: 'model' },
+        current: { provider: 'provider', id: 'model', supportedThinkingLevels: ['off', 'low', 'high'] },
         thinkingLevel: 'medium',
         favorites: ['provider/model'],
     },
@@ -217,6 +223,54 @@ describe('server protocol runtime validation', () => {
         for (const message of serverMessages) {
             expect(isAgentEventEnvelope(sequencer.create(message, 'tab-1')), message.type).toBe(true);
         }
+    });
+
+    it('accepts only well-formed provider activity on a busy state snapshot', () => {
+        const baseState = { messages: [], isStreaming: true, tools: [] };
+        expect(isAgentServerMessage({
+            type: 'stateSync',
+            state: {
+                ...baseState,
+                providerActivity: { kind: 'waiting', startedAt: 1_000 },
+            },
+        })).toBe(true);
+        expect(isAgentServerMessage({
+            type: 'stateSync',
+            state: {
+                ...baseState,
+                providerActivity: {
+                    kind: 'retrying',
+                    startedAt: 2_000,
+                    retryAt: 4_000,
+                    attempt: 1,
+                    maxAttempts: 3,
+                    reason: 'Provider timeout',
+                },
+            },
+        })).toBe(true);
+
+        expect(isAgentServerMessage({
+            type: 'stateSync',
+            state: {
+                messages: [],
+                isStreaming: false,
+                tools: [],
+                providerActivity: { kind: 'waiting', startedAt: 1_000 },
+            },
+        })).toBe(false);
+        expect(isAgentServerMessage({
+            type: 'stateSync',
+            state: {
+                ...baseState,
+                providerActivity: {
+                    kind: 'retrying',
+                    startedAt: 2_000,
+                    retryAt: 1_000,
+                    attempt: 0,
+                    maxAttempts: 3,
+                },
+            },
+        })).toBe(false);
     });
 
     it('validates the portable agent event subset independently from VS Code lifecycle events', () => {

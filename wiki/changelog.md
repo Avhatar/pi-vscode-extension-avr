@@ -12,6 +12,30 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-09-16 — Keep compaction out of turn interruption state
+
+- **Code:** Standalone context compaction no longer opens or closes model-turn lifecycle markers, and shutdown no longer records compaction by itself as an interrupted turn; in-turn compaction remains covered by the real turn marker.
+- **Wiki:** `session-lifecycle.md` now distinguishes standalone maintenance compaction from persisted model-turn lifecycle boundaries and records the `compaction_end` ordering pitfall.
+- **Escalations:** none.
+
+## 2026-09-16 — Bound hidden transcript paging
+
+- **Code:** Automatic transcript fill now requires a visible, positive-height chat viewport and resumes on `visibilitychange`, so retained hidden panels cannot recursively fetch their complete session history into the DOM.
+- **Wiki:** `webview-architecture.md` documents the transcript auto-load helper and the hidden zero-viewport memory pitfall.
+- **Escalations:** none.
+
+## 2026-09-15 — Model-aware thinking levels
+
+- **Code:** Model snapshots now carry the selected model's supported thinking levels, and the chat picker filters its choices accordingly. DeepSeek V4.1 Flash therefore offers `off`, `low`, `high`, and `max` without presenting unsupported `xhigh` and then reflecting the SDK's upward clamp to `max`.
+- **Wiki:** `message-protocol.md` documents `ModelInfo.supportedThinkingLevels`; `models-and-auth.md` records the SDK-compatible projection and the model-specific clamping pitfall; `session-lifecycle.md` records the current-session capability projection.
+- **Escalations:** none.
+
+## 2026-09-14 — Visible provider waits and retries
+
+- **Code:** Parent chats now project per-tab model waiting and retry backoff through `ProviderActivity`, preserve the SDK busy state between retry attempts, defer retryable errors until their final outcome, and render an empty intentional stop explicitly. Child sessions map provider wait/retry events into launcher activity and surface the final raw provider failure before structured-completion recovery. Queue release is settlement-only, and per-tab event reduction is serialized so asynchronous `agent_end` accounting cannot be overtaken by `agent_settled` and strand queued work.
+- **Wiki:** `message-protocol.md` documents the transient validated snapshot; `chat-host-and-service.md` and `tab-registry-and-runtime.md` document lifecycle reduction and busy ownership; `message-queuing.md` records retry-time queue/steer behavior; `webview-architecture.md` documents the activity and stopped-turn UI; `subagent-manager-and-lifecycle.md` documents child provider events and failure precedence.
+- **Escalations:** none.
+
 ## 2026-09-13 — Concise DeepSeek footer
 
 - **Code:** DeepSeek monetary rendering now rounds to at most two decimal places (with `<$0.01` for a tiny non-zero amount). The visible footer is reduced to the balance, `last`, and `today`: it no longer repeats the selected DeepSeek provider or adds `left`, `Pi`, or `est.` labels already clear from context. Error and loading states also omit the redundant provider name while retaining descriptive tooltips.

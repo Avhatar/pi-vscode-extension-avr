@@ -446,6 +446,13 @@ export class SubagentManager {
                     });
                     unsubscribe = child.subscribe((event) => {
                         switch (event.type) {
+                            case 'provider-waiting':
+                                this.updateRun(run, {
+                                    status: 'running',
+                                    currentTool: undefined,
+                                    activity: `Waiting for provider response from ${child!.model.provider}/${child!.model.id}`,
+                                });
+                                break;
                             case 'turn-ended': {
                                 const turnCount = run.turnCount + 1;
                                 this.updateRun(run, {
@@ -514,7 +521,19 @@ export class SubagentManager {
                             case 'retrying':
                                 this.updateRun(run, {
                                     status: 'retrying',
-                                    activity: `Retrying provider request (attempt ${event.attempt})`,
+                                    currentTool: undefined,
+                                    activity: `Retrying provider request (attempt ${event.attempt}/${event.maxAttempts})`
+                                        + (event.error ? `: ${event.error}` : ''),
+                                });
+                                break;
+                            case 'retry-finished':
+                                this.updateRun(run, {
+                                    status: 'running',
+                                    currentTool: undefined,
+                                    activity: event.success
+                                        ? `Provider retry succeeded on attempt ${event.attempt}`
+                                        : `Provider retry failed after attempt ${event.attempt}`
+                                            + (event.finalError ? `: ${event.finalError}` : ''),
                                 });
                                 break;
                             case 'permission-wait':
@@ -546,6 +565,15 @@ export class SubagentManager {
                     // tick. Failing that run would discard a finished result.
                     let completion = child.getCompletion();
                     if (!completion && signal.aborted) throw this.abortFailure(active, run);
+                    const finalProviderError = child.getFinalProviderError?.();
+                    if (!completion && finalProviderError?.trim()) {
+                        throw new SubagentRunError(
+                            'runtime-error',
+                            `Subagent provider request failed: ${finalProviderError}`,
+                            run.agentId,
+                            child.getLastAssistantText(),
+                        );
+                    }
                     let recoveredPlainText = false;
                     if (!completion) {
                         if (run.turnCount >= spec.maxTurns) {
@@ -568,6 +596,15 @@ export class SubagentManager {
                             );
                             completion = child.getCompletion();
                             if (!completion && signal.aborted) throw this.abortFailure(active, run);
+                            const recoveryProviderError = child.getFinalProviderError?.();
+                            if (!completion && recoveryProviderError?.trim()) {
+                                throw new SubagentRunError(
+                                    'runtime-error',
+                                    `Subagent provider request failed: ${recoveryProviderError}`,
+                                    run.agentId,
+                                    child.getLastAssistantText(),
+                                );
+                            }
                         }
                     }
                     if (!completion?.result.trim()) {

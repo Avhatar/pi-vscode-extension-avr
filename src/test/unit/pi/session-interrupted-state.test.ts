@@ -79,6 +79,45 @@ describe('PiSessionManager interrupted turn state', () => {
         await restored.dispose();
     });
 
+    it('does not expose standalone compaction as an interrupted model turn', async () => {
+        const manager = new PiSessionManager({ appendLine(): void {} } as any) as any;
+        const entries: any[] = [{
+            id: 'completed-turn',
+            type: 'custom',
+            customType: 'pi-code.turn-lifecycle',
+            data: { status: 'completed' },
+        }];
+        const session = createSession([], false);
+        let stateDuringCompactionEnd: any;
+        session.compact = vi.fn(async () => {
+            session.isCompacting = false;
+            stateDuringCompactionEnd = manager.serializeState();
+        });
+        const sessionManager = {
+            appendCustomEntry: vi.fn((customType: string, data: unknown) => {
+                entries.push({ id: `entry-${entries.length}`, type: 'custom', customType, data });
+            }),
+            getBranch: () => entries,
+        };
+        await startRuntime(manager, session, sessionManager);
+
+        await manager.compact();
+
+        expect(stateDuringCompactionEnd).not.toHaveProperty('interruptedTurn');
+        expect(sessionManager.appendCustomEntry).not.toHaveBeenCalled();
+        await manager.dispose();
+    });
+
+    it('does not persist an interrupted-turn marker when shutdown only cancels compaction', async () => {
+        const manager = new PiSessionManager({ appendLine(): void {} } as any) as any;
+        const appendCustomEntry = vi.fn();
+        await startRuntime(manager, createSession([], false, true), { appendCustomEntry });
+
+        await manager.shutdown();
+
+        expect(appendCustomEntry).not.toHaveBeenCalled();
+    });
+
     it('marks an idle restored session whose persisted tail still requires continuation', async () => {
         const manager = new PiSessionManager({ appendLine(): void {} } as any) as any;
         const session = createSession([

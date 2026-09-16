@@ -47,6 +47,40 @@ describe('turn activity indicator', () => {
         ])).toBe(3);
     });
 
+    it('shows a live model wait and makes a long wait explicit', () => {
+        expect(getTurnActivityIndicatorLabel({
+            ...idleBetweenActions,
+            modelLabel: 'DeepSeek V4.1 Flash',
+            now: 18_000,
+            providerActivity: { kind: 'waiting', startedAt: 10_000 },
+        })).toBe('Waiting for DeepSeek V4.1 Flash... · 8s');
+        expect(getTurnActivityIndicatorLabel({
+            ...idleBetweenActions,
+            modelLabel: 'DeepSeek V4.1 Flash',
+            now: 82_000,
+            providerActivity: { kind: 'waiting', startedAt: 10_000 },
+        })).toBe('Still waiting for DeepSeek V4.1 Flash... · 1m 12s');
+    });
+
+    it('keeps provider retry visible while the SDK is busy between agent runs', () => {
+        const retry = {
+            ...idleBetweenActions,
+            isStreaming: false,
+            now: 16_000,
+            providerActivity: {
+                kind: 'retrying' as const,
+                startedAt: 15_000,
+                retryAt: 17_000,
+                attempt: 1,
+                maxAttempts: 3,
+                reason: 'Provider timed out before processing started.',
+            },
+        };
+        expect(getTurnActivityIndicatorLabel(retry))
+            .toBe('Retrying provider request · attempt 1 of 3 · in 1s');
+        expect(shouldShowTurnActivityIndicator(retry)).toBe(true);
+    });
+
     it('summarizes foreground subagents without exposing each child activity', () => {
         expect(getTurnActivityIndicatorLabel({
             ...idleBetweenActions,

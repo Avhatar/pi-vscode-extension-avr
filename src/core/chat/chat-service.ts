@@ -120,6 +120,7 @@ const FILE_BLOCK_TITLE_RE = /\[File:\s*(.+?)\]\s*(?:\(binary file\))?[\s\S]*?\[\
 const PLAN_MODE_TITLE_BLOCK_RE = /^<plan-mode-instructions>[\s\S]*?<\/plan-mode-instructions>\s*/;
 const ATTACHMENT_INSTRUCTIONS_TITLE_BLOCK_RE = /<pi-code-attachment-instructions>[\s\S]*?<\/pi-code-attachment-instructions>\s*\n?/g;
 const REFERENCED_WORKSPACE_FILES_TITLE_RE = /\n\nReferenced workspace files to inspect if needed:\n[\s\S]*$/;
+const PROVIDER_ACTIVITY_REASON_MAX = 240;
 
 export type QueueControlCommand = Extract<
     AgentClientMessage,
@@ -247,6 +248,34 @@ export class ChatService {
             // was caused by this turn's prompt and is charged to it.
             tab.turnCompactionMs = 0;
             tab.turnSubagentIds.clear();
+        }
+
+        if (event.type === 'turn_start') {
+            tab.providerActivity = { kind: 'waiting', startedAt: this._now() };
+        }
+
+        if (event.type === 'message_start' && event.message?.role === 'assistant') {
+            tab.providerActivity = undefined;
+        }
+
+        if (event.type === 'auto_retry_start') {
+            const startedAt = this._now();
+            const attempt = positiveInteger(event.attempt, 1);
+            const maxAttempts = Math.max(attempt, positiveInteger(event.maxAttempts, attempt));
+            const delayMs = Math.max(0, finiteNumber(event.delayMs, 0));
+            const reason = boundedProviderActivityReason(event.errorMessage);
+            tab.providerActivity = {
+                kind: 'retrying',
+                startedAt,
+                retryAt: startedAt + delayMs,
+                attempt,
+                maxAttempts,
+                ...(reason ? { reason } : {}),
+            };
+        }
+
+        if (event.type === 'auto_retry_end' && tab.providerActivity?.kind === 'retrying') {
+            tab.providerActivity = undefined;
         }
 
         if (event.type === 'tool_execution_start' && event.toolCallId) {
@@ -638,6 +667,7 @@ export class ChatService {
     }
 
     settleAgent(tab: ChatServiceTab): TurnCompletionInfo | undefined {
+        tab.providerActivity = undefined;
         return tab.turnNotificationGate.onAgentSettled();
     }
 
@@ -973,8 +1003,16 @@ export class ChatService {
 
     buildState(tab: ChatServiceTab, context: ChatStateContext): SerializedAgentState {
         const state = tab.session.serializeState();
-        state.isStreaming = tab.isStreamingLocal;
+        // The SDK remains busy across the gap between an agent_end and its
+        // automatic retry. Preserve that authoritative state so the webview
+        // keeps Stop/queue behavior instead of briefly presenting an idle tab.
+        state.isStreaming = tab.isStreamingLocal || state.isStreaming;
         state.isCompacting = tab.isCompacting;
+        if (tab.providerActivity && state.isStreaming) {
+            state.providerActivity = { ...tab.providerActivity };
+        } else {
+            delete state.providerActivity;
+        }
         if (state.isStreaming || state.isCompacting) delete state.interruptedTurn;
         if (tab.suspendedMessages.length > 0) {
             state.messages = [
@@ -1092,6 +1130,23 @@ function annotateToolDurations(
         const durationMs = durations.get(toolCallId);
         if (durationMs !== undefined) message._toolDurationMs = durationMs;
     }
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function positiveInteger(value: unknown, fallback: number): number {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+function boundedProviderActivityReason(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const normalized = value.replace(/\s+/g, ' ').trim();
+    if (!normalized) return undefined;
+    return normalized.length > PROVIDER_ACTIVITY_REASON_MAX
+        ? `${normalized.slice(0, PROVIDER_ACTIVITY_REASON_MAX - 1)}…`
+        : normalized;
 }
 
 export function parseCompactCommand(text: string): string | undefined | null {

@@ -8,6 +8,17 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- Chats now show which model is awaiting a response, how long it has been waiting, and when a provider request is being retried; subagent rows expose the same provider-wait and retry activity.
+
+### Fixed
+- Successful context compaction no longer shows a false warning that the previous turn was interrupted by an extension-host restart.
+- Hidden chat tabs no longer load their entire transcript in the background, preventing very long sessions from consuming gigabytes of webview memory and making Pi Code tabs appear blank or slow to reopen.
+- The thinking-level picker now shows only levels supported by the selected model, so choosing Extra High on DeepSeek V4.1 Flash no longer jumps unexpectedly to Max.
+- Automatic provider retries no longer make a busy chat look idle or flash an intermediate failure as final, stopped requests with no response now say that they were stopped, and exhausted child-provider failures surface their real error instead of triggering another completion request.
+
+## [0.73.0] - 2026-09-14
+
+### Changed
 - DeepSeek's footer now rounds monetary values to at most two decimal places and shows only the balance, last-turn cost, and today's cost, without repeating the selected provider or adding redundant `left`, `Pi`, or `est.` labels.
 
 ### Fixed

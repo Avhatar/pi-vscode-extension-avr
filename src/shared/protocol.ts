@@ -30,6 +30,7 @@ export type {
     ImageAttachment,
     ModelInfo,
     PendingToolInfo,
+    ProviderActivity,
     SerializedAgentState,
     SessionInfo,
     SkillInfo,

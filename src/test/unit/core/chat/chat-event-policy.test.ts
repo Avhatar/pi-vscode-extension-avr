@@ -77,7 +77,7 @@ describe('portable terminal event policy', () => {
         expect(shouldDispatchQueueAfterTerminal('agent_end', {
             isStreamingLocal: true,
             isSessionStreaming: false,
-        })).toBe(true);
+        })).toBe(false);
         expect(shouldDispatchQueueAfterTerminal('agent_end', {
             isStreamingLocal: false,
             isSessionStreaming: true,
@@ -112,10 +112,14 @@ describe('portable terminal event policy', () => {
 
         expect(shouldSyncStateForEvent('agent_start')).toBe(true);
         expect(shouldSyncStateForEvent('agent_end')).toBe(true);
+        expect(shouldSyncStateForEvent('agent_settled')).toBe(true);
+        expect(shouldSyncStateForEvent('turn_start')).toBe(true);
+        expect(shouldSyncStateForEvent('message_start')).toBe(true);
+        expect(shouldSyncStateForEvent('auto_retry_start')).toBe(true);
+        expect(shouldSyncStateForEvent('auto_retry_end')).toBe(true);
         expect(shouldSyncStateForEvent('message_end')).toBe(true);
         expect(shouldSyncStateForEvent('turn_end')).toBe(true);
         expect(shouldSyncStateForEvent('compaction_start')).toBe(true);
         expect(shouldSyncStateForEvent('compaction_end')).toBe(true);
-        expect(shouldSyncStateForEvent('agent_settled')).toBe(false);
     });
 });

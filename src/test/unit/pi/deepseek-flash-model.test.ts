@@ -4,6 +4,7 @@ import {
     DEEPSEEK_FLASH_MODEL_NAME,
     registerDeepSeekFlashModel,
 } from '../../../pi/providers/deepseek';
+import { getAvailableModels } from '../../../pi/models';
 import { getTestModelRuntime, initTestInfra } from '../../setup';
 
 const DEEPSEEK_COMPAT = {
@@ -233,6 +234,17 @@ describe('DeepSeek V4.1 Flash shim against the bundled SDK catalog', () => {
             requiresReasoningContentOnAssistantMessages: true,
         });
         expect(flash?.cost).toMatchObject({ input: 0.15, output: 0.6 });
+    });
+
+    it('projects only the thinking levels V4.1 Flash supports', () => {
+        const runtime = getTestModelRuntime();
+        registerDeepSeekFlashModel(runtime);
+
+        const runtimeModel = runtime.getModel('deepseek', DEEPSEEK_FLASH_MODEL_ID)!;
+        const [flash] = getAvailableModels({
+            getAvailableSnapshot: () => [runtimeModel],
+        } as any);
+        expect(flash.supportedThinkingLevels).toEqual(['off', 'low', 'high', 'max']);
     });
 
     it('keeps the routed legacy ids usable and repriced', () => {

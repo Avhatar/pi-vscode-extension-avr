@@ -1529,6 +1529,13 @@ body[data-mode="panel"] .tab-strip,
     animation: preparing-pulse 2s ease-in-out infinite;
 }
 
+.preparing-elapsed {
+    margin-left: -8px;
+    line-height: 1;
+    color: var(--vscode-descriptionForeground, var(--muted));
+    font-variant-numeric: tabular-nums;
+}
+
 .streaming-message:has(.preparing-placeholder):not(:has(.message)):not(:has(.tool-card)) {
     background: transparent;
     border: none;
@@ -1538,6 +1545,13 @@ body[data-mode="panel"] .tab-strip,
 @keyframes preparing-pulse {
     0%, 100% { opacity: 0.6; }
     50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .preparing-spinner::after,
+    .preparing-label {
+        animation: none;
+    }
 }
 
 /* ── Input container ── */
@@ -2589,6 +2603,15 @@ body[data-mode="panel"] .input-details-footer {
 }
 
 /* ── Error / notice banners ── */
+.turn-outcome-notice {
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--input-bg);
+    color: var(--vscode-descriptionForeground, var(--muted));
+    font-size: 12px;
+}
+
 .error-message {
     padding: 8px 12px;
     color: var(--error-fg);

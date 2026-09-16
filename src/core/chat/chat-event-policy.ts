@@ -68,7 +68,9 @@ export function shouldDispatchQueueAfterTerminal(
     eventType: string,
     state: { isStreamingLocal: boolean; isSessionStreaming: boolean },
 ): boolean {
-    if (eventType === 'agent_end') return !state.isSessionStreaming;
+    // Even when the SDK briefly reports non-streaming at agent_end, post-turn
+    // work and automatic retry ownership do not finish until settlement.
+    if (eventType === 'agent_end') return false;
     if (eventType === 'agent_settled') return !state.isStreamingLocal;
     // A compaction that runs outside an agent run — a direct `/compact`, or Pi's
     // pre-prompt overflow check — is never followed by `agent_settled`, so the
@@ -83,8 +85,13 @@ export function shouldDispatchQueueAfterTerminal(
 const STATE_SYNC_EVENTS = new Set([
     'agent_start',
     'agent_end',
+    'agent_settled',
+    'turn_start',
+    'message_start',
     'message_end',
     'turn_end',
+    'auto_retry_start',
+    'auto_retry_end',
     'compaction_start',
     'compaction_end',
 ]);

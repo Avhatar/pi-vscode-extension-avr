@@ -9,11 +9,11 @@ A visual VS Code wrapper around the [Pi coding agent](https://pi.dev/) — built
 
 ## What's new
 
-**0.72.1 — new models, clearer costs, and more reliable chats.**
+**0.73.0 — new models, clearer costs, and more reliable chats.**
 
 - Use **GPT-6 Astra** with an OpenAI API key or ChatGPT subscription, and **DeepSeek V4.1 Flash** with images and tools.
 - Use your account's **full Codex context allowance** and see a yellow warning when a model enters a more expensive long-context tier.
-- Get **peak-aware DeepSeek spend estimates**, faster startup, and follow-up messages that stay queued during context compaction instead of being lost.
+- Get **peak-aware DeepSeek spend estimates** that include child agents and compaction, faster startup, and follow-up messages that stay queued during context compaction instead of being lost.
 - Keep cache, thinking, account usage, attachments, and context visible in a compact, collapsible details bar that wraps instead of hiding information.
 
 Open the **Changelog** tab or type `/changelog` in chat for all changes since
@@ -96,7 +96,7 @@ When using a Codex model with a ChatGPT subscription, the chat footer shows perc
 The chat footer shows token usage and the selected model's context window. Its context chip turns yellow above the model's more expensive long-context threshold, with a tooltip naming the threshold and suggesting `/compact` to reduce context. The warning follows the model's price table, not a fixed token count. GPT-6 Astra on Codex has no long-context multiplier and does not show that warning; its direct OpenAI API tier still applies.
 
 ### DeepSeek balance and spend
-DeepSeek chats show the remaining USD balance, last-turn cost, and today's Pi Code spend. Last-turn and daily estimates use the corrected Flash and V4 Pro prices, including double peak-hour rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. The rate is chosen at turn start; a turn spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session cost remains the SDK's base-rate total.
+DeepSeek chats show the remaining USD balance, last-turn cost, and today's Pi Code spend. Last-turn and daily estimates use the corrected Flash and V4 Pro prices, including double peak-hour rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. Daily spend includes parent turns, child-agent invocations, and context compactions; resumed, failed, and cancelled child runs contribute only the cost incurred during that invocation. The rate is chosen at turn start, so a turn spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session cost remains the SDK's base-rate total.
 
 ### Prompt cache retention controls
 A `cache: …` chip in the footer chooses `short` / `long` / provider-aware `auto` so cached prefixes are kept around exactly as long as you need them.

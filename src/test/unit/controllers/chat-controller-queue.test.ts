@@ -134,7 +134,7 @@ describe('ChatController queued messages', () => {
         expect(tab.checkpointManager.startTurn).toHaveBeenCalledOnce();
     });
 
-    it('does not publish an extra state snapshot when settlement finds no queue', async () => {
+    it('publishes settled state even when settlement finds no queue', async () => {
         controller = createControllerHarness();
         const tab = createTab('tab-a');
         registerTab(controller, tab);
@@ -145,7 +145,8 @@ describe('ChatController queued messages', () => {
         tab.session.events.dispatch({ type: 'agent_settled' } as any);
         await Promise.resolve();
 
-        expect(controller.sendStateSync).not.toHaveBeenCalled();
+        expect(controller.sendStateSync).toHaveBeenCalledOnce();
+        expect(controller.sendStateSync).toHaveBeenCalledWith(tab.id);
         expect(tab.isStreamingLocal).toBe(true);
     });
 

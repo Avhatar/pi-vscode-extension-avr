@@ -527,7 +527,9 @@ function renderSubagentRow(run: LauncherSubagentRun): HTMLElement {
     const activityText = run.currentTool
         ? `${run.activity ?? 'Running tool'} · ${run.currentTool}`
         : run.activity ?? run.taskPreview;
-    summary.appendChild(el('div', 'subagent-activity', activityText));
+    const activity = el('div', 'subagent-activity', activityText);
+    activity.title = activityText;
+    summary.appendChild(activity);
     row.appendChild(summary);
 
     const body = el('div', 'subagent-row-body');
