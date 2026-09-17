@@ -12,6 +12,12 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-09-17 — Supervise parent and child subagent completion
+
+- **Code:** Parent `agent_end` now waits through every background-child delivery and forces one batched review continuation before settlement; repeated identical child tool sequences receive a bounded steering nudge while explicit parent abort remains the escape hatch.
+- **Wiki:** `subagent-manager-and-lifecycle.md` documents the detached lifecycle barrier, mandatory follow-up, abort behavior, repeated-turn detector, steering priority, and new identifiers; `message-queuing.md` records why user prompts remain queued until the supervised continuation settles.
+- **Escalations:** none.
+
 ## 2026-09-16 — Keep compaction out of turn interruption state
 
 - **Code:** Standalone context compaction no longer opens or closes model-turn lifecycle markers, and shutdown no longer records compaction by itself as an interrupted turn; in-turn compaction remains covered by the real turn marker.

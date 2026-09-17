@@ -56,7 +56,9 @@ import { PiChildSessionFactory, CHILD_BASH_TOOL, CHILD_SAFE_TOOLS } from './suba
 import { PiSessionRuntime, type PiSessionRuntimeState } from './session-runtime';
 import { AgentRegistry } from './subagents/registry';
 import { resolveAgentSpec } from './subagents/resolver';
-import { createSubagentExtension } from './subagents/extension';
+import {
+    createSubagentExtension, type BackgroundSubagentNotification,
+} from './subagents/extension';
 import type { SubagentInvocation, SubagentRun } from './subagents/types';
 import { describeSubagentFailure, describeSubagentResult, SubagentRunError } from './subagents/runtime';
 import type {
@@ -663,6 +665,9 @@ export class PiSessionManager {
                     this._executeSubagentInvocation(subagentRegistry, invocation, signal, onProgress),
                 control: (action, params, signal, onProgress) =>
                     this._executeSubagentControl(action, params, signal, onProgress),
+            }, {
+                waitForBackgroundQuiescence: (signal) =>
+                    this._waitForBackgroundSubagentQuiescence(signal),
             }),
         ];
         if (claudeInfrastructure.active) {
@@ -1480,6 +1485,25 @@ export class PiSessionManager {
         this._outputChannel.appendLine(
             `[subagent parent notification] agentId=${run.agentId} status=${outcome} bytes=${Buffer.byteLength(content, 'utf8')}`,
         );
+    }
+
+    /**
+     * Agent-end supervision waits on the manager's complete detached lifecycle,
+     * then atomically takes the notifications that settled while the parent was
+     * streaming. The extension queues them as one model-visible follow-up before
+     * the ordinary agent_end listener gets a chance to flush transcript-only
+     * cards, so each child result is delivered exactly once.
+     */
+    private async _waitForBackgroundSubagentQuiescence(
+        signal: AbortSignal | undefined,
+    ): Promise<readonly BackgroundSubagentNotification[]> {
+        await this._subagentManager?.waitForBackgroundQuiescence(signal);
+        if (signal?.aborted) {
+            const error = new Error('Parent orchestration was stopped before background results were delivered.');
+            error.name = 'AbortError';
+            throw error;
+        }
+        return this._pendingBackgroundNotifications.splice(0);
     }
 
     private _appendBackgroundSubagentNotification(content: string, details: Record<string, unknown>): void {

@@ -12,11 +12,16 @@ import type {
 import { SubagentRunError } from './runtime';
 import type { ResolvedAgentSpec, SubagentRun, SubagentRunStatus } from './types';
 import type { PersistedSubagentRecord } from './persistence';
+import { RepeatedTurnLoopDetector, type RepeatedTurnLoopResult } from './loop-supervision';
+
+const LOOP_STEER_COOLDOWN_MS = 2 * 60_000;
 
 interface ActiveRun {
     controller: AbortController;
     child?: ChildSessionHandle;
     reason?: SubagentTerminationReason;
+    loopDetector: RepeatedTurnLoopDetector;
+    steerTail?: Promise<void>;
     /** Set once the child has been asked to finalize before its budget runs out. */
     windDownSent?: boolean;
 }
@@ -29,6 +34,13 @@ function windDownMessage(maxTurns: number): string {
         + `${maxTurns}-turn budget. Stop investigating and call complete_subagent now, by itself, `
         + 'with everything you have established so far. If the task is unfinished, say so in the result '
         + 'and describe precisely what remains — a partial result is far more useful to the parent than being cut off.';
+}
+
+function loopNudgeMessage(loop: RepeatedTurnLoopResult): string {
+    const tools = loop.toolNames.length > 0 ? ` (${loop.toolNames.join(' → ')})` : '';
+    return `You have repeated the same tool sequence for ${loop.repeatCount} turns${tools}. `
+        + 'Stop, reassess whether this is making progress, and change approach. Ask for missing evidence '
+        + 'or call complete_subagent with a clearly labelled partial result instead of repeating the loop.';
 }
 
 export interface SubagentManagerOptions {
@@ -77,6 +89,10 @@ export class SubagentManager {
     private readonly listeners = new Set<(snapshot: SubagentManagerSnapshot) => void>();
     private readonly runObservers = new Map<string, (run: SubagentRun) => void>();
     private readonly inFlight = new Set<Promise<void>>();
+    /** Full detached lifecycle, including parent notification delivery. */
+    private readonly backgroundInFlight = new Set<Promise<void>>();
+    private readonly backgroundRunIds = new Set<string>();
+    private readonly backgroundDeliveryFailures: Array<{ error: unknown }> = [];
     private readonly now: () => number;
     private readonly createAgentId: () => string;
     private readonly resultByteLimit: number;
@@ -199,7 +215,8 @@ export class SubagentManager {
         this.runSpecs.set(agentId, cloneSpec(spec));
         this.persist(run, spec);
         this.log(`[subagent background queued] agentId=${agentId} name=${spec.name} model=${spec.model.provider}/${spec.model.id}`);
-        void this.launchRun(run, spec, false).then(
+        this.backgroundRunIds.add(agentId);
+        const lifecycle = this.launchRun(run, spec, false).then(
             async (result) => {
                 await this.options.onBackgroundSettled?.(cloneRun(run), result, undefined);
             },
@@ -207,8 +224,60 @@ export class SubagentManager {
                 const failure = error instanceof Error ? error : new Error(String(error));
                 await this.options.onBackgroundSettled?.(cloneRun(run), undefined, failure);
             },
-        ).catch((error) => this.log(`[subagent background notification error] agentId=${agentId} error=${String(error)}`));
+        ).catch((error) => {
+            this.backgroundDeliveryFailures.push({ error });
+            this.log(`[subagent background notification error] agentId=${agentId} error=${String(error)}`);
+        }).finally(() => {
+            this.backgroundRunIds.delete(agentId);
+            this.backgroundInFlight.delete(lifecycle);
+        });
+        this.backgroundInFlight.add(lifecycle);
+        void lifecycle;
         return { agentId, model: { ...spec.model }, background: true };
+    }
+
+    /**
+     * Keep the parent orchestration open until every detached child has both
+     * settled and delivered its result. A plain active-run count is too early:
+     * notification formatting and transcript delivery happen after launchRun.
+     * A parent abort is the explicit escape hatch and cancels the owned runs.
+     */
+    async waitForBackgroundQuiescence(signal?: AbortSignal): Promise<void> {
+        if (signal?.aborted) {
+            this.cancelBackgroundRuns();
+            throw parentAbortError();
+        }
+        while (this.backgroundInFlight.size > 0) {
+            const current = [...this.backgroundInFlight];
+            let onAbort: (() => void) | undefined;
+            const aborted = new Promise<never>((_resolve, reject) => {
+                if (!signal) return;
+                onAbort = () => {
+                    this.cancelBackgroundRuns();
+                    reject(parentAbortError());
+                };
+                signal.addEventListener('abort', onAbort, { once: true });
+            });
+            try {
+                await Promise.race([
+                    Promise.allSettled(current).then(() => undefined),
+                    aborted,
+                ]);
+            } finally {
+                if (onAbort) signal?.removeEventListener('abort', onAbort);
+            }
+        }
+        if (signal?.aborted) {
+            this.cancelBackgroundRuns();
+            throw parentAbortError();
+        }
+        if (this.backgroundDeliveryFailures.length > 0) {
+            const deliveryFailure = this.backgroundDeliveryFailures.shift()!.error;
+            this.backgroundDeliveryFailures.length = 0;
+            throw deliveryFailure instanceof Error
+                ? deliveryFailure
+                : new Error(`Background subagent result delivery failed: ${String(deliveryFailure)}`);
+        }
     }
 
     /**
@@ -304,7 +373,7 @@ export class SubagentManager {
     async steer(agentId: string, message: string): Promise<boolean> {
         const active = this.activeRuns.get(agentId);
         if (!active?.child || !message.trim()) return false;
-        await active.child.steer(message.trim());
+        await this.queueChildSteer(active, message.trim());
         const run = this.runs.get(agentId);
         if (run) this.updateRun(run, { activity: 'Parent sent steering guidance' });
         return true;
@@ -342,7 +411,13 @@ export class SubagentManager {
         onRunChange?: (run: SubagentRun) => void,
     ): Promise<SubagentForegroundResult> {
         const agentId = run.agentId;
-        const active: ActiveRun = { controller: new AbortController() };
+        const active: ActiveRun = {
+            controller: new AbortController(),
+            loopDetector: new RepeatedTurnLoopDetector({
+                cooldownMs: LOOP_STEER_COOLDOWN_MS,
+                now: this.now,
+            }),
+        };
         this.activeRuns.set(agentId, active);
         if (onRunChange) this.runObservers.set(agentId, onRunChange);
         const onExternalAbort = (): void => {
@@ -377,6 +452,28 @@ export class SubagentManager {
         return true;
     }
 
+    private queueChildSteer(active: ActiveRun, message: string): Promise<void> {
+        const child = active.child;
+        if (!child) return Promise.reject(new Error('Subagent is not accepting steering.'));
+        const execute = async (): Promise<void> => {
+            if (active.child !== child || active.controller.signal.aborted) return;
+            await child.steer(message);
+        };
+        const queued = active.steerTail
+            ? active.steerTail.catch(() => undefined).then(execute)
+            : execute();
+        active.steerTail = queued;
+        const clear = (): void => {
+            if (active.steerTail === queued) active.steerTail = undefined;
+        };
+        void queued.then(clear, clear);
+        return queued;
+    }
+
+    private cancelBackgroundRuns(): void {
+        for (const agentId of this.backgroundRunIds) this.stop(agentId);
+    }
+
     async dispose(): Promise<void> {
         if (this.disposed) return;
         this.disposed = true;
@@ -387,6 +484,7 @@ export class SubagentManager {
             this.log(`[subagent cancel] agentId=${agentId} reason=manager-dispose`);
         }
         await Promise.allSettled([...this.inFlight]);
+        await Promise.allSettled([...this.backgroundInFlight]);
         await this.persistenceTail;
         for (const timer of this.terminalTimers.values()) clearTimeout(timer);
         this.terminalTimers.clear();
@@ -426,6 +524,14 @@ export class SubagentManager {
                         })
                         : await this.factory.create(spec, { agentId: run.agentId, signal });
                     active.child = child;
+                    // Cancellation can land while the async factory is creating
+                    // the child, before active.child was available to stop().
+                    // Honour it immediately so a parent abort cannot strand a
+                    // newly-created background session behind the barrier.
+                    if (signal.aborted) {
+                        void child.abort();
+                        throw this.abortFailure(active, run);
+                    }
                     childCostBaseline = child.getSessionCost?.();
                     childUsageStarted = true;
                     this.emitUsage({
@@ -455,6 +561,7 @@ export class SubagentManager {
                                 break;
                             case 'turn-ended': {
                                 const turnCount = run.turnCount + 1;
+                                const loop = active.loopDetector.endTurn(event.hasToolCalls !== false);
                                 this.updateRun(run, {
                                     turnCount,
                                     status: 'running',
@@ -471,8 +578,23 @@ export class SubagentManager {
                                     active.windDownSent = true;
                                     this.log(`[subagent wind-down] agentId=${run.agentId} turn=${run.turnCount}/${spec.maxTurns}`);
                                     this.updateRun(run, { activity: 'One turn left; asked the child to finalize' });
-                                    void child?.steer(windDownMessage(spec.maxTurns)).catch((error) => this.log(
+                                    void this.queueChildSteer(active, windDownMessage(spec.maxTurns)).catch((error) => this.log(
                                         `[subagent wind-down failed] agentId=${run.agentId} error=${String(error)}`,
+                                    ));
+                                }
+                                if (
+                                    loop
+                                    && !child?.getCompletion()
+                                    && !active.windDownSent
+                                    && !signal.aborted
+                                ) {
+                                    this.log(
+                                        `[subagent loop nudge] agentId=${run.agentId} repeats=${loop.repeatCount} `
+                                        + `tools=${loop.toolNames.join(',')}`,
+                                    );
+                                    this.updateRun(run, { activity: 'Repeated tool loop detected; asked the child to change approach' });
+                                    void this.queueChildSteer(active, loopNudgeMessage(loop)).catch((error) => this.log(
+                                        `[subagent loop nudge failed] agentId=${run.agentId} error=${String(error)}`,
                                     ));
                                 }
                                 if (
@@ -488,6 +610,7 @@ export class SubagentManager {
                                 break;
                             }
                             case 'tool-started':
+                                active.loopDetector.recordTool(event.toolName, event.args);
                                 this.options.onMutationEvent?.({
                                     type: 'tool_execution_start',
                                     agentId: run.agentId,
@@ -811,6 +934,12 @@ function sessionCostDelta(before: number | undefined, after: number | undefined)
 
 function abortError(): Error {
     const error = new Error('Subagent queue entry was cancelled.');
+    error.name = 'AbortError';
+    return error;
+}
+
+function parentAbortError(): Error {
+    const error = new Error('Parent orchestration was stopped while background subagents were active.');
     error.name = 'AbortError';
     return error;
 }

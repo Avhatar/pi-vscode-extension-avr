@@ -26,6 +26,8 @@ describe('parent subagent tool', () => {
         expect(guidelines).toContain('If none fits');
         expect(guidelines).toContain('sibling `subagent` calls');
         expect(guidelines).toContain('model: "inherit"');
+        expect(guidelines).toContain('must not present a final answer while background children remain active');
+        expect(guidelines).toContain('mandatory follow-up');
     });
 
     it('returns a persistent id immediately for a background spawn', async () => {

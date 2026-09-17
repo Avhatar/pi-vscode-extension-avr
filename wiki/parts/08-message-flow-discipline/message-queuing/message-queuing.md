@@ -6,6 +6,8 @@ The queue's whole job is to hold user prompts across the streaming boundary. Two
 
 The queue is also the fallback for a prompt that arrives too early. The client decides between a direct prompt and a queued one from published state that lags the session by at least one event, so `dispatchDirectPrompt` re-checks session busyness itself and queues rather than letting the SDK reject the message.
 
+Background subagent supervision deliberately extends that same streaming boundary. An awaited subagent-extension `agent_end` handler waits for detached children and queues one internal `followUp` containing their outcomes; the SDK continues the parent run and delays final `agent_settled`. User messages typed during that wait therefore remain in the ordinary FIFO and dispatch exactly once after the mandatory parent review continuation settles.
+
 ## Role
 
 State lives on `TabRuntime`:
@@ -78,7 +80,7 @@ The pre-flight gate: [`dispatchDirectPrompt`](../../../../src/core/chat/chat-ser
 
 ## See also
 
-- **Rule — dispatch on `agent_settled`, not `agent_end`.** From [AGENTS.md](../../../../AGENTS.md): "the SDK still reports the session as busy until settlement, so a normal prompt will be rejected and lost." Bypassing the gate = message dropped.
+- **Rule — dispatch on `agent_settled`, not `agent_end`.** From [AGENTS.md](../../../../AGENTS.md): "the SDK still reports the session as busy until settlement, so a normal prompt will be rejected and lost." Bypassing the gate = message dropped. The subagent parent barrier makes this distinction user-visible: its `agent_end` handler may wait for children and enqueue an internal review continuation before the one final settlement.
 - **Rule — busy is wider than one agent attempt.** `isStreamingLocal` clears at `agent_end`, but the SDK's `isStreaming` (its `_isAgentRunActive`) stays true until settlement, automatic retry keeps a `ProviderActivity` phase open between attempts, and a manual `/compact` keeps the session busy with SDK streaming false. `buildState` preserves the SDK busy flag across retry/backoff; Enter therefore queues and Ctrl/Cmd+Enter queues rather than steering when no provider turn is active. Anything deciding "prompt or queue?" must treat all three gaps as busy or the user sees a raw `streamingBehavior` error and loses the message.
 - **Pitfall — attachments cannot be queued.** `queuedMessages` is `string[]`. A prompt that carries images or files while the session is busy is refused with an explanation, both client-side and in `dispatchDirectPrompt`. Widening the queue to carry attachments would also mean persisting their payloads.
 - **Rule — retry cap is 1.** Set `queuedRetryAttempts = 1`; more attempts are indistinguishable from being stuck and can DoS the SDK. If a message fails twice in a row, surface the error and drop.

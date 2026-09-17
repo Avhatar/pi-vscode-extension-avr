@@ -35,11 +35,11 @@ function failedRun(): any {
     };
 }
 
-async function startManager(): Promise<{ manager: any; appendCustomMessageEntry: any }> {
+async function startManager(isStreaming = false): Promise<{ manager: any; appendCustomMessageEntry: any }> {
     const manager = new PiSessionManager({ appendLine(): void {} } as any) as any;
     const appendCustomMessageEntry = vi.fn();
     await manager._runtime.start(async () => ({
-        session: createSession(false),
+        session: createSession(isStreaming),
         sessionManager: { appendCustomMessageEntry },
     }));
     return { manager, appendCustomMessageEntry };
@@ -100,6 +100,34 @@ describe('background subagent notifications', () => {
         const [, content, , details] = appendCustomMessageEntry.mock.calls[0];
         expect(content).toContain('Card renderer refactored and verified.');
         expect(details.status).toBe('completed');
+        await manager.dispose();
+    });
+
+    it('drains buffered results into the supervisor barrier without appending duplicates', async () => {
+        const { manager, appendCustomMessageEntry } = await startManager(true);
+        const waitForBackgroundQuiescence = vi.fn(async () => undefined);
+        manager._subagentManager = { waitForBackgroundQuiescence };
+        manager._deliverBackgroundSubagentNotification(
+            { ...failedRun(), status: 'completed', error: undefined },
+            {
+                agentId: 'background-1',
+                result: 'Ready for parent review.',
+                model: { provider: 'deepseek', id: 'reasoner' },
+                turnCount: 4,
+                truncated: false,
+            },
+            undefined,
+        );
+        expect(appendCustomMessageEntry).not.toHaveBeenCalled();
+
+        const notifications = await manager._waitForBackgroundSubagentQuiescence(undefined);
+        manager._flushBackgroundSubagentNotifications();
+
+        expect(waitForBackgroundQuiescence).toHaveBeenCalledWith(undefined);
+        expect(notifications).toHaveLength(1);
+        expect(notifications[0].content).toContain('Ready for parent review.');
+        expect(appendCustomMessageEntry).not.toHaveBeenCalled();
+        manager._subagentManager = undefined;
         await manager.dispose();
     });
 });

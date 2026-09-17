@@ -11,6 +11,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Chats now show which model is awaiting a response, how long it has been waiting, and when a provider request is being retried; subagent rows expose the same provider-wait and retry activity.
 
 ### Fixed
+- Parent agents can no longer finish while background subagents are still working: Pi Code holds the orchestration open, delivers every child outcome in one mandatory review turn, and cancels owned children when the user explicitly stops the parent.
+- Subagents that repeat the same tool sequence for three turns are now prompted to change approach or return a partial result, while provider waits, retries, permission prompts, and genuine argument changes are left alone.
 - Successful context compaction no longer shows a false warning that the previous turn was interrupted by an extension-host restart.
 - Hidden chat tabs no longer load their entire transcript in the background, preventing very long sessions from consuming gigabytes of webview memory and making Pi Code tabs appear blank or slow to reopen.
 - The thinking-level picker now shows only levels supported by the selected model, so choosing Extra High on DeepSeek V4.1 Flash no longer jumps unexpectedly to Max.

@@ -243,6 +243,8 @@ Prefer delegating at least one suitable implementation slice during non-trivial 
 ### Execution and integration
 
 - Use foreground execution when the parent needs the result before continuing. Use background execution only for genuinely independent work.
+- A parent must not finish while any background child remains active. Pi Code holds `agent_end` behind a background-lifecycle barrier, batches every settled result into a mandatory follow-up turn, and reaches final `agent_settled` only after the parent has had that review turn. An explicit user Stop is the escape hatch and cancels the owned background runs.
+- Child progress is supervised from completed tool sequences rather than wall-clock silence: three identical consecutive sequences trigger a bounded steering nudge to change approach or finalize partial findings. Provider waits, retries, permission waits, and materially different arguments are not loops; timeout and `maxTurns` remain the hard stops.
 - Narrow read-only investigations to `read`, `grep`, `find`, and `ls`, plus the read-only Language Server query tools when they are enabled.
 - Leave the child turn budget alone unless the work genuinely needs more than the default. One turn is one child response including its tool calls, so budgets sized like conversation turns strand the child mid-task. An agent definition's own `maxTurns` is a floor a per-call value cannot lower.
 - Write-capable background runs require `isolation: worktree`. Worktree isolation is also the preferred default for substantial child edits. Parallel/background writes must be rejected in non-Git workspaces until an equivalent isolation strategy exists.
