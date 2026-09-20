@@ -12,6 +12,7 @@ class FakeSession {
     session: { sessionName?: string } | undefined;
     messages: any[] = [];
     transcriptMessages: any[] = [];
+    model?: { provider: string; id: string };
     readonly setSessionName = vi.fn((name: string) => {
         this.session = { sessionName: name };
     });
@@ -22,6 +23,7 @@ class FakeSession {
             isStreaming: true,
             tools: ['read'],
             sessionId: 'session-1',
+            ...(this.model ? { model: this.model } : {}),
         };
     }
 
@@ -128,6 +130,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => tabs,
             cacheMode: 'auto',
             getCacheEffective: () => 'long',
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => true,
             getControls: () => controls,
         });
@@ -211,6 +214,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => [],
             cacheMode: 'auto',
             getCacheEffective: () => 'short',
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
         });
         expect(retryState.providerActivity).toEqual(tab.providerActivity);
@@ -269,6 +273,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => [] as TabInfo[],
             cacheMode: 'auto',
             getCacheEffective: () => 'short',
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
         });
 
@@ -337,6 +342,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => [] as TabInfo[],
             cacheMode: 'auto',
             getCacheEffective: () => 'short',
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
         });
 
@@ -380,6 +386,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => [] as TabInfo[],
             cacheMode: 'auto',
             getCacheEffective: () => 'short',
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
         });
 
@@ -550,6 +557,17 @@ describe('portable ChatService event and state projection', () => {
                 totalTurnDurationMs: 10_000,
                 modelWaitMs: 5000,
                 compactionMs: 900,
+                promptCache: {
+                    provider: 'anthropic',
+                    modelId: 'claude-opus-4-1',
+                    state: 'warm',
+                    observedAt: 900,
+                    retention: 'short',
+                    ttlMs: 300_000,
+                    expiresAt: 300_800,
+                    cacheReadTokens: 12_000,
+                    cacheWriteTokens: 0,
+                },
             },
         ];
 
@@ -564,6 +582,12 @@ describe('portable ChatService event and state projection', () => {
             compactionMs: 900,
         });
         expect(tab.toolDurations.get('c1')).toBe(2000);
+        expect(tab.promptCacheObservation).toMatchObject({
+            provider: 'anthropic',
+            modelId: 'claude-opus-4-1',
+            state: 'warm',
+            expiresAt: 300_800,
+        });
         // Otherwise the next turn would report a "turns total" below its own turn.
         expect(tab.totalTurnDurationMs).toBe(10_000);
     });
@@ -659,6 +683,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => [] as TabInfo[],
             cacheMode: 'auto' as const,
             getCacheEffective: () => 'short' as const,
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
         };
 
@@ -1096,6 +1121,7 @@ describe('portable ChatService event and state projection', () => {
             getTabs: () => [] as TabInfo[],
             cacheMode: 'auto' as const,
             getCacheEffective: () => 'short' as const,
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
         };
 
@@ -1174,6 +1200,100 @@ describe('portable ChatService event and state projection', () => {
         expect(tab.streamingText).toBe('');
         expect(tab.streamingThinking).toBe('');
         expect(tab.isThinking).toBe(false);
+    });
+
+    it('projects a model-scoped cache countdown from finalized provider usage', () => {
+        let clock = 2_000;
+        const service = new ChatService({ now: () => clock });
+        const tab = createTab();
+        tab.session.model = { provider: 'anthropic', id: 'claude-opus-4-1' };
+
+        service.reduceEvent(tab, {
+            type: 'message_end',
+            piCodeCacheRetentionRequest: { retention: 'long', ttlMs: 60 * 60_000 },
+            message: {
+                role: 'assistant',
+                provider: 'anthropic',
+                model: 'claude-opus-4-1',
+                timestamp: 1_000,
+                usage: { cacheRead: 12_000, cacheWrite: 0 },
+            },
+        });
+
+        expect(tab.promptCacheObservation).toMatchObject({
+            provider: 'anthropic',
+            modelId: 'claude-opus-4-1',
+            state: 'warm',
+            retention: 'long',
+            expiresAt: 1_000 + 60 * 60_000,
+        });
+
+        // An auth/pre-payload failure has no correlated request metadata and
+        // must not replace the still-warm observation with a fabricated cold one.
+        service.reduceEvent(tab, {
+            type: 'message_end',
+            message: {
+                role: 'assistant',
+                provider: 'anthropic',
+                model: 'claude-opus-4-1',
+                timestamp: 1_500,
+                usage: { cacheRead: 0, cacheWrite: 0 },
+            },
+        });
+        expect(tab.promptCacheObservation).toMatchObject({ state: 'warm', retention: 'long' });
+
+        const context = {
+            activeTabId: 'tab-1',
+            getTabs: () => [] as TabInfo[],
+            cacheMode: 'long' as const,
+            getCacheEffective: () => 'long' as const,
+            contextWindowMode: 'standard' as const,
+            getFileUndoViewEnabled: () => false,
+        };
+        expect(service.buildState(tab, context).promptCache).toMatchObject({
+            state: 'warm',
+            expiresAt: 1_000 + 60 * 60_000,
+        });
+
+        clock = 1_000 + 60 * 60_000;
+        expect(service.buildState(tab, context).promptCache).toMatchObject({
+            state: 'cold',
+            reason: 'expired',
+        });
+
+        tab.session.model = { provider: 'anthropic', id: 'claude-sonnet-4' };
+        expect(service.buildState(tab, context)).not.toHaveProperty('promptCache');
+    });
+
+    it('marks a supported cache cold on a zero-cache response and invalidates it on compaction', () => {
+        let clock = 2_000;
+        const service = new ChatService({ now: () => clock });
+        const tab = createTab();
+        tab.session.model = { provider: 'anthropic', id: 'claude-opus-4-1' };
+
+        service.reduceEvent(tab, {
+            type: 'message_end',
+            piCodeCacheRetentionRequest: { retention: 'short', ttlMs: 5 * 60_000 },
+            message: {
+                role: 'assistant',
+                provider: 'anthropic',
+                model: 'claude-opus-4-1',
+                timestamp: 1_000,
+                usage: { cacheRead: 0, cacheWrite: 0 },
+            },
+        });
+        expect(tab.promptCacheObservation).toMatchObject({
+            state: 'cold',
+            reason: 'no-cache-activity',
+        });
+
+        clock = 3_000;
+        service.reduceEvent(tab, { type: 'compaction_start' });
+        expect(tab.promptCacheObservation).toMatchObject({
+            state: 'cold',
+            reason: 'compaction',
+            observedAt: 3_000,
+        });
     });
 
     it('finalizes agent-end metadata in two phases and settles one armed completion', () => {

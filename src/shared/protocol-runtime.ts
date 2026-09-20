@@ -23,6 +23,10 @@ const CacheModeSchema = Type.Union([
     Type.Literal('long'),
     Type.Literal('auto'),
 ]);
+const ContextWindowModeSchema = Type.Union([
+    Type.Literal('standard'),
+    Type.Literal('max'),
+]);
 const ImageAttachmentSchema = Type.Object({
     type: Type.Literal('image'),
     data: Type.String(),
@@ -103,6 +107,10 @@ export const AgentClientMessageSchema = Type.Union([
     }, StrictObject),
     Type.Object({ type: Type.Literal('cancelQueue') }, StrictObject),
     Type.Object({ type: Type.Literal('setCacheMode'), mode: CacheModeSchema }, StrictObject),
+    Type.Object({
+        type: Type.Literal('setContextWindowMode'),
+        mode: ContextWindowModeSchema,
+    }, StrictObject),
     Type.Object({ type: Type.Literal('setTodoEnabled'), enabled: Type.Boolean() }, StrictObject),
     Type.Object({ type: Type.Literal('setSubagentsEnabled'), enabled: Type.Boolean() }, StrictObject),
     Type.Object({ type: Type.Literal('setPlanModeEnabled'), enabled: Type.Boolean() }, StrictObject),
@@ -191,6 +199,10 @@ const ContextUsageInfoSchema = Type.Object({
     percent: Type.Union([Type.Number(), Type.Null()]),
     estimated: Type.Optional(Type.Boolean()),
     higherRateAboveTokens: Type.Optional(Type.Number()),
+    contextWindowChoice: Type.Optional(Type.Object({
+        standard: Type.Number(),
+        max: Type.Number(),
+    }, StrictObject)),
 }, StrictObject);
 const FileChangeInfoSchema = Type.Object({
     filePath: Type.String(),
@@ -316,6 +328,20 @@ const TranscriptPageSchema = Type.Object({
     totalUserMessages: Type.Integer({ minimum: 0 }),
     reset: Type.Optional(Type.Boolean()),
 }, StrictObject);
+const PromptCacheStatusSchema = Type.Object({
+    state: Type.Union([Type.Literal('warm'), Type.Literal('cold')]),
+    observedAt: Type.Number({ minimum: 0 }),
+    retention: Type.Union([Type.Literal('short'), Type.Literal('long')]),
+    ttlMs: Type.Number({ exclusiveMinimum: 0 }),
+    expiresAt: Type.Optional(Type.Number({ minimum: 0 })),
+    cacheReadTokens: Type.Number({ minimum: 0 }),
+    cacheWriteTokens: Type.Number({ minimum: 0 }),
+    reason: Type.Optional(Type.Union([
+        Type.Literal('no-cache-activity'),
+        Type.Literal('compaction'),
+        Type.Literal('expired'),
+    ])),
+}, StrictObject);
 const SerializedAgentStateSchema = Type.Object({
     messages: Type.Array(Type.Unknown()),
     model: Type.Optional(ModelInfoSchema),
@@ -344,6 +370,8 @@ const SerializedAgentStateSchema = Type.Object({
     queuedMessages: Type.Optional(Type.Array(Type.String())),
     cacheMode: Type.Optional(CacheModeSchema),
     cacheEffective: Type.Optional(Type.Union([Type.Literal('short'), Type.Literal('long')])),
+    contextWindowMode: Type.Optional(ContextWindowModeSchema),
+    promptCache: Type.Optional(PromptCacheStatusSchema),
     fileUndoViewEnabled: Type.Optional(Type.Boolean()),
     controls: Type.Optional(AgentTabControlsSchema),
     interruptedTurn: Type.Optional(Type.Object({

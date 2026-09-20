@@ -90,6 +90,77 @@ describe('persisted turn metrics parsing', () => {
         })).toEqual({ key: '1700' });
     });
 
+    it('parses a persisted prompt-cache observation and rejects malformed provider identity', () => {
+        expect(parsePersistedTurnMetrics({
+            key: '1700',
+            promptCache: {
+                provider: 'anthropic',
+                modelId: 'claude-opus-4-1',
+                state: 'warm',
+                observedAt: 2_000,
+                retention: 'long',
+                ttlMs: 3_600_000,
+                expiresAt: 3_601_000,
+                cacheReadTokens: 12_000,
+                cacheWriteTokens: 0,
+            },
+        })?.promptCache).toMatchObject({
+            provider: 'anthropic',
+            state: 'warm',
+            expiresAt: 3_601_000,
+        });
+
+        for (const promptCache of [
+            {
+                provider: '',
+                modelId: 'claude-opus-4-1',
+                state: 'warm',
+                observedAt: 2_000,
+                retention: 'long',
+                ttlMs: 3_600_000,
+                expiresAt: 3_601_000,
+                cacheReadTokens: 12_000,
+                cacheWriteTokens: 0,
+            },
+            {
+                provider: 'google',
+                modelId: 'gemini-2.5-pro',
+                state: 'warm',
+                observedAt: 2_000,
+                retention: 'long',
+                ttlMs: 3_600_000,
+                expiresAt: 3_601_000,
+                cacheReadTokens: 12_000,
+                cacheWriteTokens: 0,
+            },
+            {
+                provider: 'anthropic',
+                modelId: 'claude-opus-4-1',
+                state: 'warm',
+                observedAt: 2_000,
+                retention: 'long',
+                ttlMs: 123_456,
+                expiresAt: 3_601_000,
+                cacheReadTokens: 12_000,
+                cacheWriteTokens: 0,
+            },
+            {
+                provider: 'openai',
+                modelId: 'gpt-5.6',
+                state: 'warm',
+                observedAt: 2_000,
+                retention: 'long',
+                ttlMs: 1_800_000,
+                expiresAt: 1_802_000,
+                cacheReadTokens: 12_000,
+                cacheWriteTokens: 0,
+            },
+        ]) {
+            expect(parsePersistedTurnMetrics({ key: '1700', promptCache }))
+                .toEqual({ key: '1700' });
+        }
+    });
+
     it('repairs tool durations and bounds how many one turn can carry', () => {
         const overflowing: Record<string, unknown> = { bad: 'x', negative: -10 };
         for (let index = 0; index < TURN_METRICS_TOOL_DURATION_LIMIT + 25; index++) {

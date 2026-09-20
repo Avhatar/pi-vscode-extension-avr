@@ -3,6 +3,7 @@ import type {
     AgentTabControls,
     CacheEffective,
     CacheMode,
+    ContextWindowMode,
     CodexTurnUsage,
     DeepSeekTurnUsage,
     FileAttachment,
@@ -11,6 +12,10 @@ import type {
     SerializedAgentState,
     TabInfo,
 } from '../../shared/agent-protocol';
+import {
+    createPromptCacheObservation,
+    projectPromptCacheStatus,
+} from '../../shared/cache-info';
 import type { ProjectToolSelectionDefault } from '../../shared/project-tool-default';
 import type { TurnCompletionInfo, TurnCompletionOutcome } from '../../shared/turn-notification';
 import { safeSerialize } from '../../shared/safe-serialize';
@@ -74,6 +79,7 @@ export interface ChatStateContext {
     readonly getTabs: () => TabInfo[];
     readonly cacheMode: CacheMode;
     readonly getCacheEffective: () => CacheEffective;
+    readonly contextWindowMode: ContextWindowMode;
     readonly getFileUndoViewEnabled: () => boolean;
     readonly getControls?: () => AgentTabControls | undefined;
 }
@@ -319,6 +325,22 @@ export class ChatService {
         if (event.type === 'compaction_start') {
             tab.isCompacting = true;
             tab.compactionStartedAt = this._now();
+            if (tab.promptCacheObservation) {
+                const { expiresAt: _expiresAt, ...previous } = tab.promptCacheObservation;
+                tab.promptCacheObservation = {
+                    ...previous,
+                    state: 'cold',
+                    observedAt: tab.compactionStartedAt,
+                    reason: 'compaction',
+                };
+                const key = assistantMetaKey(lastAssistantMessage(tab.session.getMessages()));
+                const meta = key === undefined ? undefined : tab.messageMeta.get(key);
+                if (key !== undefined && meta) {
+                    meta.promptCache = tab.promptCacheObservation;
+                    tab.recordMessageMeta(key, meta);
+                    this._persistTurnMetrics(tab, key);
+                }
+            }
         }
         if (event.type === 'compaction_end') {
             tab.isCompacting = false;
@@ -334,6 +356,23 @@ export class ChatService {
         }
 
         if (event.type === 'message_end' && event.message?.role === 'assistant') {
+            const messageEndTime = this._now();
+            const cacheRequest = event.piCodeCacheRetentionRequest;
+            const observation = typeof event.message.provider === 'string'
+                && typeof event.message.model === 'string'
+                && (cacheRequest?.retention === 'short' || cacheRequest?.retention === 'long')
+                && typeof cacheRequest?.ttlMs === 'number'
+                ? createPromptCacheObservation({
+                    provider: event.message.provider,
+                    modelId: event.message.model,
+                    retention: cacheRequest.retention,
+                    requestedTtlMs: cacheRequest.ttlMs,
+                    usage: event.message.usage,
+                    requestStartedAt: event.message.timestamp,
+                    observedAt: messageEndTime,
+                })
+                : undefined;
+            if (observation) tab.promptCacheObservation = observation;
             // The event carries the finalized message, so its identity is exact
             // and does not depend on the compact context's current shape.
             const key = assistantMetaKey(event.message)
@@ -342,7 +381,8 @@ export class ChatService {
                 const meta = tab.messageMeta.get(key)
                     ?? { thinkingDurationSec: 0, messageEndTime: 0 };
                 meta.thinkingDurationSec = tab.streamingThinkingDuration;
-                meta.messageEndTime = this._now();
+                meta.messageEndTime = messageEndTime;
+                if (observation) meta.promptCache = observation;
                 tab.recordMessageMeta(key, meta);
             }
             // A turn may contain more than one assistant message. The next
@@ -500,6 +540,7 @@ export class ChatService {
         if (meta.subagentStats?.length) {
             metrics.subagentStats = meta.subagentStats.map((entry) => ({ ...entry }));
         }
+        if (meta.promptCache) metrics.promptCache = { ...meta.promptCache };
 
         // Only the calls this turn can still show, newest first, under the cap.
         const toolDurations: Record<string, number> = {};
@@ -526,6 +567,7 @@ export class ChatService {
     restoreTurnMetrics(tab: ChatServiceTab): void {
         const persisted = tab.session.getPersistedTurnMetrics?.() ?? [];
         let latestTotalTurnDurationMs = 0;
+        let latestPromptCacheObservedAt = -1;
         for (const metrics of persisted) {
             const meta: TabMessageMeta = {
                 thinkingDurationSec: metrics.thinkingDurationSec ?? 0,
@@ -544,6 +586,13 @@ export class ChatService {
             if (metrics.toolStats) meta.toolStats = metrics.toolStats;
             if (metrics.childToolStats) meta.childToolStats = metrics.childToolStats;
             if (metrics.combinedToolStats) meta.combinedToolStats = metrics.combinedToolStats;
+            if (metrics.promptCache) {
+                meta.promptCache = { ...metrics.promptCache };
+                if (metrics.promptCache.observedAt >= latestPromptCacheObservedAt) {
+                    latestPromptCacheObservedAt = metrics.promptCache.observedAt;
+                    tab.promptCacheObservation = { ...metrics.promptCache };
+                }
+            }
             if (metrics.subagentStats) {
                 // Hand the rows back to the tab so the manager's next snapshot
                 // recognises them instead of minting fresh ones, and so a child
@@ -1032,9 +1081,18 @@ export class ChatService {
         state.streamingThinkingDuration = tab.streamingThinkingDuration;
         if (tab.queuedMessages.length > 0) state.queuedMessages = tab.queuedMessages;
         state.cacheMode = context.cacheMode;
+        state.contextWindowMode = context.contextWindowMode;
         const cacheEffective = context.getCacheEffective();
         state.cacheEffective = cacheEffective;
         tab.cacheEffective = cacheEffective;
+        const promptCache = projectPromptCacheStatus(
+            tab.promptCacheObservation,
+            state.model?.provider,
+            state.model?.id,
+            tab.promptCacheObservation ? this._now() : 0,
+        );
+        if (promptCache) state.promptCache = promptCache;
+        else delete state.promptCache;
         state.fileUndoViewEnabled = context.getFileUndoViewEnabled();
         const controls = context.getControls?.();
         if (controls) state.controls = controls;

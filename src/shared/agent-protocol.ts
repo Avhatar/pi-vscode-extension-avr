@@ -1,4 +1,9 @@
 import type { AgentTabControls } from './agent-control-protocol';
+import type { PromptCacheStatus } from './cache-info';
+import type { ContextWindowChoice, ContextWindowMode } from './context-window';
+
+export type { PromptCacheStatus } from './cache-info';
+export type { ContextWindowChoice, ContextWindowMode } from './context-window';
 
 export type {
     AgentTabControls,
@@ -24,6 +29,12 @@ export interface ContextUsageInfo {
      * table, so it follows catalog updates rather than a hardcoded number.
      */
     higherRateAboveTokens?: number;
+    /**
+     * The two windows this model can run at, when its larger ceiling is only
+     * reachable at the pricier rate. `contextWindow` above is whichever of them
+     * is currently applied. Absent when the model offers nothing to choose.
+     */
+    contextWindowChoice?: ContextWindowChoice;
 }
 
 export interface CodexUsageWindow {
@@ -219,6 +230,15 @@ export interface SerializedAgentState {
     cacheMode?: CacheMode;
     /** Effective retention applied to the next request for this tab (computed in `auto`). */
     cacheEffective?: CacheEffective;
+    /**
+     * Which of a model's two context windows is applied. Global, persisted in
+     * extension state: the model catalog is a process-wide singleton, so the
+     * window cannot differ between tabs. See `contextUsage.contextWindowChoice`
+     * for whether the current model offers a choice at all.
+     */
+    contextWindowMode?: ContextWindowMode;
+    /** Locally estimated lifetime of the selected model's last observed prompt cache. */
+    promptCache?: PromptCacheStatus;
     /** Whether the always-visible File Undo View (changed-files bar with
      *  Undo / Redo / Review above the input) is enabled for this tab. */
     fileUndoViewEnabled?: boolean;
@@ -307,6 +327,7 @@ export type AgentClientMessage =
     | { type: 'removeQueuedMessage'; index: number }
     | { type: 'cancelQueue' }
     | { type: 'setCacheMode'; mode: CacheMode }
+    | { type: 'setContextWindowMode'; mode: ContextWindowMode }
     | { type: 'setTodoEnabled'; enabled: boolean }
     | { type: 'setSubagentsEnabled'; enabled: boolean }
     | { type: 'setPlanModeEnabled'; enabled: boolean }

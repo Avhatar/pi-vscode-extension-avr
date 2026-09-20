@@ -7,8 +7,14 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The cache selector now shows a live, color-coded estimated lifetime for Anthropic and Bedrock Claude prompt caches and for direct OpenAI fixed-retention caches (30 minutes or 24 hours, depending on the model); its tooltip explains the last reported cache activity, cold state, and why other providers cannot show a countdown.
+- Models that offer a larger context window only at a higher rate can now be switched between the cheaper window and their full ceiling from the context chip in the chat footer. The menu offers whichever of the two is not in use, names both token counts, and warns when returning to the smaller window will compact the conversation. The choice applies to every chat and is remembered across window reloads.
+
 ### Changed
+- GPT-5.x and GPT-6 models now start on the context window below their more expensive long-context rate instead of their maximum, so conversations are compacted before they cross that threshold. This applies both to a direct OpenAI key and to the same models through a Codex subscription. Models whose larger window is not priced higher — GPT-6 Astra through Codex — keep using their full ceiling and offer no selector.
 - Chats now show which model is awaiting a response, how long it has been waiting, and when a provider request is being retried; subagent rows expose the same provider-wait and retry activity.
+- Codex and Azure OpenAI cache controls now identify expiry as provider-managed instead of claiming that Pi Code can select a 24-hour retention window.
 
 ### Fixed
 - Parent agents can no longer finish while background subagents are still working: Pi Code holds the orchestration open, delivers every child outcome in one mandatory review turn, and cancels owned children when the user explicitly stops the parent.

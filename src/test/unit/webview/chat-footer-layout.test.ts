@@ -16,6 +16,14 @@ const deepSeekUsageRenderer = mainSource.slice(
     mainSource.indexOf('function renderDeepSeekUsage(): string'),
     mainSource.indexOf('function findLastDeepSeekTurnUsage'),
 );
+const cacheRenderer = mainSource.slice(
+    mainSource.indexOf('function renderCacheChip(): string'),
+    mainSource.indexOf('function toggleCacheModePicker'),
+);
+const cacheCountdownUpdater = mainSource.slice(
+    mainSource.indexOf('function refreshPromptCacheCountdown(): void'),
+    mainSource.indexOf('function renderCacheChip(): string'),
+);
 
 function escapeRegex(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -114,6 +122,22 @@ describe('split chat footer layout', () => {
         expect(detailsTemplate).not.toContain('id="btn-attach-file"');
         expect(detailsTemplate).not.toContain('footer-model');
         expect(detailsTemplate).not.toContain('id="btn-send"');
+    });
+
+    it('renders and ticks the prompt-cache lifetime without rebuilding the footer', () => {
+        expect(cacheRenderer).toContain('footer-cache-lifetime');
+        expect(cacheRenderer).toContain('formatPromptCacheCountdown');
+        expect(cacheRenderer).toContain('role="button"');
+        expect(cacheRenderer).toContain('tabindex="0"');
+        expect(updateInputArea).toContain("cacheChip?.addEventListener('keydown'");
+        expect(cacheCountdownUpdater).toContain("document.querySelector('.footer-cache')");
+        expect(cacheCountdownUpdater).toContain('cacheChipTooltip');
+        expect(cacheCountdownUpdater).not.toContain('updateInputArea()');
+        expect(mainSource).toMatch(/window\.setInterval\(\(\) => \{[\s\S]*refreshPromptCacheCountdown\(\)/);
+
+        const lifetimeStyles = allRuleBodiesForClass('footer-cache-lifetime');
+        expect(lifetimeStyles).toContain('font-variant-numeric: tabular-nums');
+        expect(lifetimeStyles).toMatch(/var\(--vscode-/);
     });
 
     it('keeps the DeepSeek spend footer concise and context-aware', () => {

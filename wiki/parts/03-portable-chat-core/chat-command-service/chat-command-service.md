@@ -19,7 +19,7 @@ Two things happen when a client message hits the chat core. First, `ChatCommandS
 - **File history** (`undoFileChange`, `restoreCheckpoint`, `redoCheckpoint`) — await the corresponding `chat` method, call `callbacks.notifyFileHistory`, publish state.
 - **Tab lifecycle** (`createTab`, `closeTab`, `switchTab`) — return an intent.
 
-The intent taxonomy in [chat-command-service.ts:26](../../../../src/core/chat/chat-command-service.ts#L26) is a discriminated union: `setCacheMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`, `newSession`, `loadSession`, `createTab`, `closeTab`, `switchTab`, and the tool-toggle variants. `ChatHost._executeIntent` is the sole matching switch.
+The intent taxonomy in [chat-command-service.ts:26](../../../../src/core/chat/chat-command-service.ts#L26) is a discriminated union: `setCacheMode`, `setContextWindowMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`, `newSession`, `loadSession`, `createTab`, `closeTab`, `switchTab`, and the tool-toggle variants. `ChatHost._executeIntent` is the sole matching switch.
 
 `ChatCommandTab` is a structural type constraint: the tab must satisfy `ChatServiceTab & FileHistoryTarget & session compliance`. That means the service can be reused for hosts with different concrete tab types, as long as they carry the fields the service reads.
 
@@ -37,7 +37,7 @@ The callback surface (`directPrompt`, `streaming`, `fileMentions`, `getFavorites
 
 **Types — intents:**
 - `ChatCommandIntent` — discriminated union [chat-command-service.ts:26](../../../../src/core/chat/chat-command-service.ts#L26)
-  - `setCacheMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`
+  - `setCacheMode`, `setContextWindowMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`
   - `newSession`, `loadSession`
   - `createTab`, `closeTab`, `switchTab`
   - `setTodoEnabled`, `setSubagentsEnabled`, `setPlanModeEnabled`, `setFileUndoViewEnabled`, `setToolDisabled`, `setToolsBulk`

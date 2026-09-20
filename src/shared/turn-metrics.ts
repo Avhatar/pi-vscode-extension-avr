@@ -1,4 +1,8 @@
 import {
+    parsePromptCacheObservation,
+    type PromptCacheObservation,
+} from './cache-info';
+import {
     parseSubagentStatEntries,
     parseToolStatEntries,
     type SubagentStatEntry,
@@ -34,6 +38,8 @@ export interface PersistedTurnMetrics {
     childToolStats?: ToolStatEntry[];
     combinedToolStats?: ToolStatEntry[];
     subagentStats?: SubagentStatEntry[];
+    /** Last finalized prompt-cache activity for this assistant response. */
+    promptCache?: PromptCacheObservation;
     /** Wall-clock duration per tool call id, for the individual action footers. */
     toolDurations?: Record<string, number>;
 }
@@ -82,6 +88,8 @@ export function parsePersistedTurnMetrics(value: unknown): PersistedTurnMetrics 
     if (combinedToolStats.length > 0) metrics.combinedToolStats = combinedToolStats;
     const subagentStats = parseSubagentStatEntries(record.subagentStats);
     if (subagentStats.length > 0) metrics.subagentStats = subagentStats;
+    const promptCache = parsePromptCacheObservation(record.promptCache);
+    if (promptCache) metrics.promptCache = promptCache;
 
     const toolDurations = parseToolDurations(record.toolDurations);
     if (toolDurations) metrics.toolDurations = toolDurations;

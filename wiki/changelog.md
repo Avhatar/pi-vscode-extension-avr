@@ -12,6 +12,18 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-09-17 — Selectable maximum context window
+
+- **Code:** Models publishing a conservative window and a larger paid ceiling now record both in a `provider/id` registry instead of being overwritten with the ceiling; a global `pi-code.contextWindowMode` decides which one the shared catalog applies, defaulting to the cheaper one, and the context chip's picker offers the single switch between them. Models whose larger window is not priced higher, such as GPT-6 Astra inside Codex, keep the ceiling and offer no choice.
+- **Wiki:** `models-and-auth.md` documents the registry, the derivation module, the re-apply guard, the offer condition, the process-wide preference, and the auto-compaction mechanism; `message-protocol.md` adds the shared context-window types and the state field; `chat-command-service.md` adds the `setContextWindowMode` intent; `webview-architecture.md` describes the selector.
+- **Escalations:** none.
+
+## 2026-09-17 — Show estimated prompt-cache lifetime
+
+- **Code:** The cache selector now derives a model-scoped warm/cold countdown from finalized provider cache usage, persists it with turn metrics, invalidates it on compaction, and limits timers to fixed Anthropic / Bedrock-Claude windows and direct OpenAI's model-specific 30-minute or 24-hour long retention; parent sessions rewrite retention through a request-scoped payload hook so concurrent tabs cannot race through the environment fallback.
+- **Wiki:** `message-protocol.md`, `chat-host-and-service.md`, `tab-registry-and-runtime.md`, `session-lifecycle.md`, and `webview-architecture.md` document the estimated status contract, request-scoped retention, per-tab lifecycle, persistence and model-switch rules, and in-place tooltip/countdown UI.
+- **Escalations:** none.
+
 ## 2026-09-17 — Supervise parent and child subagent completion
 
 - **Code:** Parent `agent_end` now waits through every background-child delivery and forces one batched review continuation before settlement; repeated identical child tool sequences receive a bounded steering nudge while explicit parent abort remains the escape hatch.

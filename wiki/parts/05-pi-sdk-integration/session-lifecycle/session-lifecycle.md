@@ -30,6 +30,8 @@ SDK `session_info` is the durable chat-title source. Manual `/name` already writ
 
 During initialization, the manager obtains the process-wide runtime from [`getModelRuntime()`](../../../../src/pi/auth.ts), applies the SecretStorage bridge, prepares custom providers/metadata, and passes `modelRuntime` to `createAgentSession()`. It does not construct per-tab auth or model registries. The runtime is also passed into the subagent factory, so child model lookup and credentials remain synchronized with the parent. Child sessions expose their cumulative SDK cost through `ChildSessionHandle.getSessionCost()`; `SubagentManager` reduces that to one invocation delta and `PiSessionManager.onSubagentUsage` forwards the neutral start/end events for host-specific provider accounting.
 
+Each parent session composes its SDK `Agent.onPayload` hook with [`createCacheRetentionPayloadHook`](../../../../src/pi/cache-retention-request.ts). `setCacheRetention()` changes only that session's future requests; `turn_start` snapshots the choice before asynchronous auth and the hook rewrites the final concrete Anthropic, Bedrock-Claude, or direct OpenAI payload immediately before dispatch, deriving the fixed TTL from that final object (including OpenAI's model-specific 30-minute versus 24-hour long mode). The request record is attached to its assistant `message_end`; an auth failure before payload construction carries no record and cannot cool an older valid observation. This avoids the process-global `PI_CACHE_RETENTION` fallback racing between concurrently active tabs while preserving the SDK's original `streamFunction` identity for compaction and branch-summary auth handling. The environment remains only as a compatibility fallback when no session override exists.
+
 `_buildResourceLoader()` [session.ts:465](../../../../src/pi/session.ts#L465) is where a session's *world* is assembled. It dynamically imports `DefaultResourceLoader` from the SDK, then supplies:
 
 - `additionalExtensionPaths` — bundled Pi packages resolved via [`getBundledPiPackagePaths`](../../../../src/pi/bundled-packages.ts) (see [bundled-pi-packages](../bundled-pi-packages/bundled-pi-packages.md)).
@@ -57,7 +59,7 @@ Process CWD is changed to the workspace root before resource discovery [session.
 - `initialize` — [session.ts:178](../../../../src/pi/session.ts#L178)
 - `prompt`, `steer`, `followUp`, `compact`, `abort` — [session.ts:680–731](../../../../src/pi/session.ts#L680)
 - `newSession`, `initializeFromPath`, `loadSession`, `getSessions` — [session.ts:757–810](../../../../src/pi/session.ts#L757)
-- `setModel`, `setThinkingLevel`, `getSessionCost`, `applyToolSelection`, `getRegisteredToolNames`, `getRegisteredToolsInfo` — [session.ts](../../../../src/pi/session.ts)
+- `setModel`, `setThinkingLevel`, `setCacheRetention`, `getSessionCost`, `applyToolSelection`, `getRegisteredToolNames`, `getRegisteredToolsInfo` — [session.ts](../../../../src/pi/session.ts)
 - `getTranscriptPage`, `getTranscriptUserTurnCount`, `getFirstTranscriptUserMessage` — full-current-branch UI projection and migration helpers [session.ts](../../../../src/pi/session.ts)
 - `markTurnStarted`, `markTurnCompleted` — [session.ts:912](../../../../src/pi/session.ts#L912)
 
@@ -66,6 +68,7 @@ Process CWD is changed to the workspace root before resource discovery [session.
 - `_createSessionRuntime` — bootstrap path
 - `_activateSessionRuntime` — post-bootstrap binding
 - `_install`, `_invalidateCurrent` (runtime) — [session-runtime.ts:115](../../../../src/pi/session-runtime.ts#L115)
+- `createCacheRetentionPayloadHook` — request-scoped provider payload composer [cache-retention-request.ts](../../../../src/pi/cache-retention-request.ts)
 
 **Methods — guards:**
 - `createToolSelectionGuard()` — [tool-selection-guard.ts:27](../../../../src/pi/tool-selection-guard.ts#L27)
@@ -86,6 +89,7 @@ Process CWD is changed to the workspace root before resource discovery [session.
 - [src/pi/standard-resources.ts](../../../../src/pi/standard-resources.ts) — Agent Skills paths
 - [src/pi/tool-selection-guard.ts](../../../../src/pi/tool-selection-guard.ts) — MCP-proxy denylist guard
 - [src/pi/image-compat-guard.ts](../../../../src/pi/image-compat-guard.ts) — per-request image stripping for text-only models
+- [src/pi/cache-retention-request.ts](../../../../src/pi/cache-retention-request.ts) — per-session request-scoped cache-retention payload hook
 
 ## Lifecycle edges
 
@@ -112,6 +116,8 @@ Process CWD is changed to the workspace root before resource discovery [session.
 - [writable-session-lock](../../07-safety-and-reversibility/writable-session-lock/writable-session-lock.md) — session acquisition / release call sites.
 
 ## See also
+
+- **Rule — cache retention is request-scoped for parent sessions.** Do not replace the payload hook with a process-global environment write: two tabs can prepare different modes while provider authentication or another pre-request await is in flight. Also do not wrap `Agent.streamFunction`: the SDK compares the default function by identity when choosing compaction and branch-summary authentication behavior.
 
 - **Rule — SDK imports are dynamic.** `await import('@earendil-works/pi-coding-agent')` inside async methods; never top-level import. The package is externalized in [esbuild.js](../../../../esbuild.js) and resolved by VS Code's module loader at runtime.
 - **Rule — one runtime across sessions.** Parent and child `createAgentSession()` calls receive the process-wide `modelRuntime`; creating a private runtime would split credentials and provider state.

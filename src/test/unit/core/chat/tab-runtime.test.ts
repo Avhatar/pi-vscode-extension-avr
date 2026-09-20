@@ -39,6 +39,7 @@ describe('TabRuntime', () => {
             lastTurnEndAt: 0,
             maxIdleGapMs: 0,
             cacheEffective: 'short',
+            promptCacheObservation: undefined,
         });
         expect(first.messageMeta).toEqual(new Map());
         expect(first.pendingTools).toEqual(new Map());
@@ -94,6 +95,17 @@ describe('TabRuntime', () => {
         runtime.codexTurnBaseline = null;
         runtime.codexTurnModelId = 'codex-model';
         runtime.cacheEffective = 'long';
+        runtime.promptCacheObservation = {
+            provider: 'anthropic',
+            modelId: 'claude-opus-4-1',
+            state: 'warm',
+            observedAt: 17,
+            retention: 'long',
+            ttlMs: 60 * 60_000,
+            expiresAt: 17 + 60 * 60_000,
+            cacheReadTokens: 1_000,
+            cacheWriteTokens: 0,
+        };
         const armedToken = runtime.turnNotificationGate.arm();
         expect(armedToken).toBeGreaterThan(0);
 
@@ -127,6 +139,7 @@ describe('TabRuntime', () => {
         expect(runtime.codexTurnBaseline).toBeNull();
         expect(runtime.codexTurnModelId).toBe('codex-model');
         expect(runtime.cacheEffective).toBe('long');
+        expect(runtime.promptCacheObservation).toBeUndefined();
         runtime.turnNotificationGate.onAgentStart();
         runtime.turnNotificationGate.onAgentEnd({ tabName: 'Reset tab', outcome: 'completed' });
         expect(runtime.turnNotificationGate.onAgentSettled()).toBeUndefined();

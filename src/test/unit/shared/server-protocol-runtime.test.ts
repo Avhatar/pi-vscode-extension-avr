@@ -79,6 +79,15 @@ const serverMessages: ServerMessage[] = [
             queuedMessages: ['next'],
             cacheMode: 'auto',
             cacheEffective: 'short',
+            promptCache: {
+                state: 'warm',
+                observedAt: 1_000,
+                retention: 'short',
+                ttlMs: 300_000,
+                expiresAt: 301_000,
+                cacheReadTokens: 12_000,
+                cacheWriteTokens: 0,
+            },
             fileUndoViewEnabled: true,
             controls: {
                 todos: {

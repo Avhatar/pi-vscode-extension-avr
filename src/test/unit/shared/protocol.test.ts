@@ -27,7 +27,7 @@ describe('Protocol types', () => {
             'setThinkingLevel', 'newSession', 'loadSession', 'getSessions', 'getState',
             'getTranscriptPage', 'renameTab', 'undoFileChange', 'restoreCheckpoint', 'redoCheckpoint', 'createTab', 'closeTab',
             'switchTab', 'getSkills', 'searchWorkspaceFiles', 'queueMessage', 'editQueuedMessage',
-            'removeQueuedMessage', 'cancelQueue', 'setCacheMode', 'setTodoEnabled',
+            'removeQueuedMessage', 'cancelQueue', 'setCacheMode', 'setContextWindowMode', 'setTodoEnabled',
             'setSubagentsEnabled', 'setPlanModeEnabled', 'setFileUndoViewEnabled',
             'setToolDisabled', 'setToolsBulk',
         ] as const;
@@ -64,7 +64,7 @@ describe('Protocol types', () => {
             ...agentClientTypes,
             ...platformClientTypes,
             ...vsCodeClientTypes,
-        ]).toHaveLength(40);
+        ]).toHaveLength(41);
         expect([
             ...agentServerTypes,
             ...platformServerTypes,

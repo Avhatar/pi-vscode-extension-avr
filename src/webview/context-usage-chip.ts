@@ -1,4 +1,5 @@
 import type { ContextUsageInfo } from '../shared/agent-protocol';
+import type { ContextWindowMode } from '../shared/context-window';
 
 export interface HigherRateContextNotice {
     /** Token count above which the model switches to its pricier tier. */
@@ -31,5 +32,57 @@ export function higherRateContextNotice(
     return {
         aboveTokens,
         note: ` This conversation is past ${threshold} tokens, the point where this model switches to its more expensive long-context tier. Compact it to go back below ${threshold}.`,
+    };
+}
+
+export interface ContextWindowToggle {
+    /** Window applied when the user activates the item. */
+    nextMode: ContextWindowMode;
+    /** Item label — names the window being switched to. */
+    label: string;
+    /** Item tooltip: what changes, and what it costs. */
+    title: string;
+}
+
+/**
+ * Describe the single context-window action the chip picker offers.
+ *
+ * Models that expose a larger ceiling than their cheapest window always have
+ * exactly one useful move: take the ceiling, or come back down. Which one it is
+ * follows from the window currently applied.
+ *
+ * @param mode The window currently applied to the model catalog.
+ * @param formatTokens Token formatter; the webview passes the shared
+ * `formatTokenCount` so every number in the footer is spelled the same way.
+ * @returns the action, or undefined when the model runs at a single window.
+ */
+export function contextWindowToggle(
+    usage: ContextUsageInfo | undefined,
+    mode: ContextWindowMode,
+    formatTokens: (tokens: number) => string,
+): ContextWindowToggle | undefined {
+    const choice = usage?.contextWindowChoice;
+    if (!choice) return undefined;
+
+    const standard = formatTokens(choice.standard);
+    const max = formatTokens(choice.max);
+    if (mode === 'standard') {
+        return {
+            nextMode: 'max',
+            label: `Use ${max} window`,
+            title: `Raise the context window from ${standard} to ${max} tokens. `
+                + `Input past ${standard} is billed at this model's more expensive long-context rate.`,
+        };
+    }
+
+    // Auto-compaction triggers as soon as the conversation no longer fits, so
+    // say that up front rather than letting it happen on the next message.
+    const compacts = usage.tokens != null && usage.tokens > choice.standard;
+    return {
+        nextMode: 'standard',
+        label: `Use ${standard} window`,
+        title: `Lower the context window to ${standard} tokens, keeping this conversation inside `
+            + 'the model\'s cheaper rate.'
+            + (compacts ? ` It is larger than that now, so it will be compacted before the next message.` : ''),
     };
 }

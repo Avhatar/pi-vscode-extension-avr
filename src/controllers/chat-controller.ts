@@ -55,7 +55,13 @@ import {
     writeDisabledTools,
     writeSessionBoolean,
 } from '../core/chat/chat-preferences';
-import { onAuthChanged } from '../pi/auth';
+import { getInitializedModelRuntime, onAuthChanged } from '../pi/auth';
+import { applyContextWindowMode, setActiveContextWindowMode } from '../pi/model-metadata';
+import {
+    DEFAULT_CONTEXT_WINDOW_MODE,
+    normalizeContextWindowMode,
+    type ContextWindowMode,
+} from '../shared/context-window';
 import { getCodexUsageStore } from '../pi/codex-usage-store';
 import { getDeepSeekUsageStore } from '../pi/deepseek-usage-store';
 import { computeCodexTurnUsage, isCodexUsageStale } from '../shared/codex-usage';
@@ -166,8 +172,10 @@ export class ChatController implements vscode.Disposable {
     private _context: vscode.ExtensionContext;
 
     private _cacheMode: CacheMode = 'auto';
+    private _contextWindowMode: ContextWindowMode = DEFAULT_CONTEXT_WINDOW_MODE;
     private _favoriteModels: Set<string> = new Set();
     private static readonly FAVORITES_KEY = 'pi-code.favoriteModels';
+    private static readonly CONTEXT_WINDOW_MODE_KEY = 'pi-code.contextWindowMode';
     private static readonly NOTIFICATION_SHOW_POPUP_KEY = 'pi-code.notifications.showPopup';
     private static readonly NOTIFICATION_PLAY_SOUND_KEY = 'pi-code.notifications.playSound';
 
@@ -251,6 +259,10 @@ export class ChatController implements vscode.Disposable {
         if (storedMode === 'short' || storedMode === 'long' || storedMode === 'auto') {
             this._cacheMode = storedMode;
         }
+        this._contextWindowMode = normalizeContextWindowMode(
+            this._globalState.get<unknown>(ChatController.CONTEXT_WINDOW_MODE_KEY),
+        );
+        this._applyContextWindowMode();
         const storedFavorites = this._globalState.get<string[]>(
             ChatController.FAVORITES_KEY,
         );
@@ -631,12 +643,19 @@ export class ChatController implements vscode.Disposable {
                 cacheMode: this._cacheMode,
                 getCacheEffective: () => this._computeEffectiveCache(tab),
                 getFileUndoViewEnabled: () => this._isFileUndoViewEnabledFor(tab),
+                contextWindowMode: this._contextWindowMode,
             }),
             preferences: {
                 getCacheMode: () => this._cacheMode,
                 setCacheMode: async (mode) => {
                     this._cacheMode = mode;
                     await this._globalState.update('pi-code.cacheMode', mode);
+                },
+                getContextWindowMode: () => this._contextWindowMode,
+                setContextWindowMode: async (mode) => {
+                    this._contextWindowMode = mode;
+                    await this._globalState.update(ChatController.CONTEXT_WINDOW_MODE_KEY, mode);
+                    this._applyContextWindowMode();
                 },
                 getFavorites: () => [...this._favoriteModels],
                 setFavorites: async (favorites) => {
@@ -956,10 +975,9 @@ export class ChatController implements vscode.Disposable {
 
     // ── Prompt cache retention ──
     //
-    // Pi resolves cache retention via `process.env.PI_CACHE_RETENTION` on every
-    // provider call (`pi-ai/dist/providers/anthropic.js: resolveCacheRetention`),
-    // so we set the env var right before any LLM-triggering operation. This is
-    // the only injection point exposed by the SDK without forking it.
+    // Parent sessions receive request-scoped retention through their provider
+    // payload hook. The environment fallback remains for child/extension
+    // requests that do not pass an explicit cacheRetention option.
 
     /**
      * Pure read of the cache mode that would apply right now.
@@ -994,10 +1012,33 @@ export class ChatController implements vscode.Disposable {
         return computeEffectiveCache(this._cachePolicyInput(tab));
     }
 
+    /**
+     * Point the shared model catalog at the selected context window, then let
+     * every open session copy the new number off it.
+     *
+     * The catalog is a process-wide singleton, so one pass covers all tabs. The
+     * session models are separate copies and need the same refresh the auth and
+     * catalog-update paths already use.
+     */
+    private _applyContextWindowMode(): void {
+        const runtime = getInitializedModelRuntime();
+        if (!runtime) {
+            // Nothing to rewrite yet. Record the choice so the models registered
+            // by the first catalog load come up on the right window.
+            setActiveContextWindowMode(this._contextWindowMode);
+            return;
+        }
+        applyContextWindowMode(runtime, this._contextWindowMode);
+        for (const tab of this._tabs.values()) {
+            if (tab.session.refreshCurrentModelMetadata()) this.sendStateSync(tab.id);
+        }
+    }
+
     private _prepareCacheForRequest(tab: TabState): void {
         const prepared = prepareCacheForRequest(this._cachePolicyInput(tab));
         tab.maxIdleGapMs = prepared.maxIdleGapMs;
         tab.cacheEffective = prepared.effective;
+        tab.session.setCacheRetention?.(prepared.effective);
         if (prepared.effective === 'long') {
             process.env.PI_CACHE_RETENTION = 'long';
         } else {

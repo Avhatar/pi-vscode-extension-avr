@@ -1,6 +1,10 @@
 import { marked } from 'marked';
-import type { ClientMessage, ServerMessage, SerializedAgentState, FileChangeInfo, TabInfo, SkillInfo, CodexUsageSnapshot, DeepSeekUsageSnapshot, ImageAttachment, FileAttachment, WorkspaceFileSuggestion, PendingToolInfo, ProviderActivity, TranscriptPage, ModelInfo } from '../shared/protocol';
-import { getCacheCapability } from '../shared/cache-info';
+import type { ClientMessage, ServerMessage, SerializedAgentState, FileChangeInfo, TabInfo, SkillInfo, CodexUsageSnapshot, DeepSeekUsageSnapshot, ImageAttachment, FileAttachment, WorkspaceFileSuggestion, PendingToolInfo, PromptCacheStatus, ProviderActivity, TranscriptPage, ModelInfo } from '../shared/protocol';
+import {
+    formatPromptCacheCountdown,
+    getCacheCapability,
+    getPromptCacheTtlMs,
+} from '../shared/cache-info';
 import { isCodexUsageStale, selectCodexUsageBucket } from '../shared/codex-usage';
 import { formatUsdAmount } from '../shared/deepseek-usage';
 import { shouldDisplayChatMessage } from '../shared/message-visibility';
@@ -21,7 +25,12 @@ import {
     type MessageEventSource,
 } from './vscode-agent-connection';
 import { mergeStateMessages } from './interrupted-turn-notice';
-import { higherRateContextNotice } from './context-usage-chip';
+import { contextWindowToggle, higherRateContextNotice } from './context-usage-chip';
+import {
+    normalizeContextWindowMode,
+    type ContextWindowChoice,
+    type ContextWindowMode,
+} from '../shared/context-window';
 import { shouldShowFileUndoView } from './file-undo-view';
 import { createAttachmentOnlyPromptText, prepareUserMessageContent } from './user-message-content';
 import { shouldResumeAutoFollow } from './scroll-follow-state';
@@ -220,7 +229,14 @@ const state: {
     isWritingText: boolean;
     thinkingStartTime: number;
     streamingThinkingDuration: number;
-    contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null; estimated?: boolean; higherRateAboveTokens?: number };
+    contextUsage?: {
+        tokens: number | null;
+        contextWindow: number;
+        percent: number | null;
+        estimated?: boolean;
+        higherRateAboveTokens?: number;
+        contextWindowChoice?: ContextWindowChoice;
+    };
     fileChanges: FileChangeInfo[];
     fileUndoViewEnabled: boolean;
     rollbackPoint: number | null;
@@ -238,6 +254,8 @@ const state: {
     deepSeekUsageError: string | null;
     cacheMode: 'short' | 'long' | 'auto';
     cacheEffective: 'short' | 'long';
+    contextWindowMode: ContextWindowMode;
+    promptCache?: PromptCacheStatus;
 } = {
     messages: [],
     isStreaming: false,
@@ -267,6 +285,7 @@ const state: {
     deepSeekUsageError: null,
     cacheMode: 'auto',
     cacheEffective: 'short',
+    contextWindowMode: 'standard',
 };
 
 let transcriptState: ClientTranscriptState = {
@@ -475,6 +494,10 @@ function applyStateSync(s: SerializedAgentState): void {
     if (s.cacheEffective === 'short' || s.cacheEffective === 'long') {
         state.cacheEffective = s.cacheEffective;
     }
+    if (s.contextWindowMode !== undefined) {
+        state.contextWindowMode = normalizeContextWindowMode(s.contextWindowMode);
+    }
+    state.promptCache = s.promptCache;
     const tabSwitched = prevTab !== state.activeTabId;
 
     // In panel mode, persist a tiny pointer (tabId + sessionPath) so VS Code
@@ -1421,11 +1444,19 @@ function updateInputArea(): void {
         toggleModelPicker();
     });
 
-    document.querySelector('.footer-cache')?.addEventListener('click', (e) => {
+    const cacheChip = document.querySelector('.footer-cache') as HTMLElement | null;
+    const openCachePicker = (e: Event) => {
         e.stopPropagation();
         closeContextActionPicker();
         closeThinkingPicker();
         toggleCacheModePicker();
+    };
+    cacheChip?.addEventListener('click', openCachePicker);
+    cacheChip?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openCachePicker(e);
+        }
     });
 
     document.querySelector('.footer-thinking')?.addEventListener('click', (e) => {
@@ -1471,6 +1502,46 @@ function updateFooterDetailsVisibility(): void {
     toggle.classList.toggle('footer-details-toggle-btn--expanded', footerDetailsExpanded);
 }
 
+function refreshPromptCacheCountdown(): void {
+    const chip = document.querySelector('.footer-cache') as HTMLElement | null;
+    const lifetime = chip?.querySelector('.footer-cache-lifetime') as HTMLElement | null;
+    if (!chip || !lifetime) return;
+
+    const now = Date.now();
+    const view = promptCacheLifetimeView(now);
+    if (!view) return;
+    lifetime.className = `footer-cache-lifetime footer-cache-lifetime--${view.phase}`;
+    const label = lifetime.querySelector('.footer-cache-lifetime-label');
+    if (label) label.textContent = view.label;
+    chip.title = cacheChipTooltip(state.cacheMode, state.cacheEffective, now);
+    chip.setAttribute('aria-label', `Prompt cache settings. Estimated cache lifetime: ${view.label}.`);
+}
+
+function promptCacheLifetimeView(now: number): {
+    phase: 'warm' | 'expiring' | 'urgent' | 'cold' | 'unknown';
+    label: string;
+} | undefined {
+    const status = state.promptCache;
+    const ttlAvailable = status !== undefined || getPromptCacheTtlMs(
+        state.model?.provider,
+        state.model?.id,
+        state.cacheEffective,
+    ) !== undefined;
+    if (!ttlAvailable) return undefined;
+    if (!status) return { phase: 'unknown', label: '--:--' };
+    if (status.state === 'cold' || status.expiresAt === undefined || status.expiresAt <= now) {
+        return { phase: 'cold', label: 'cold' };
+    }
+
+    const remainingMs = status.expiresAt - now;
+    const ratio = status.ttlMs > 0 ? remainingMs / status.ttlMs : 0;
+    const phase = ratio <= 0.2 ? 'urgent' : ratio <= 0.5 ? 'expiring' : 'warm';
+    return {
+        phase,
+        label: formatPromptCacheCountdown(status.expiresAt, now),
+    };
+}
+
 function renderCacheChip(): string {
     const mode = state.cacheMode;
     const eff = state.cacheEffective;
@@ -1488,11 +1559,27 @@ function renderCacheChip(): string {
         cls += ` footer-cache--${mode}`;
     }
     if (!cap.chipActive) cls += ' footer-cache--inert';
-    const tooltip = cacheChipTooltip(mode, eff);
-    return `<span class="${cls}" title="${escHtml(tooltip)}">${label}</span>`;
+    const now = Date.now();
+    const lifetime = promptCacheLifetimeView(now);
+    const lifetimeHtml = lifetime
+        ? `<span class="footer-cache-lifetime footer-cache-lifetime--${lifetime.phase}" aria-hidden="true"><span class="footer-cache-lifetime-icon">&#9687;</span><span class="footer-cache-lifetime-label">${escHtml(
+            state.promptCache?.state === 'warm' && state.promptCache.expiresAt !== undefined
+                ? formatPromptCacheCountdown(state.promptCache.expiresAt, now)
+                : lifetime.label,
+        )}</span></span>`
+        : '';
+    const tooltip = cacheChipTooltip(mode, eff, now);
+    const ariaLabel = lifetime
+        ? `Prompt cache settings. Estimated cache lifetime: ${lifetime.label}.`
+        : 'Prompt cache settings.';
+    return `<span class="${cls}" role="button" tabindex="0" aria-label="${escAttr(ariaLabel)}" title="${escAttr(tooltip)}">${label}${lifetimeHtml}</span>`;
 }
 
-function cacheChipTooltip(mode: 'short' | 'long' | 'auto', eff: 'short' | 'long'): string {
+function cacheChipTooltip(
+    mode: 'short' | 'long' | 'auto',
+    eff: 'short' | 'long',
+    now = Date.now(),
+): string {
     const cap = getCacheCapability(state.model?.provider, state.model?.id);
     const lines: string[] = [];
     if (cap.family === 'provider-managed') {
@@ -1504,6 +1591,33 @@ function cacheChipTooltip(mode: 'short' | 'long' | 'auto', eff: 'short' | 'long'
     }
     lines.push(`Provider: ${state.model?.provider ?? '-'} — short: ${cap.shortLabel}, long: ${cap.longLabel}`);
     lines.push(cap.note);
+
+    const promptCache = state.promptCache;
+    const countdownAvailable = promptCache !== undefined || getPromptCacheTtlMs(
+        state.model?.provider,
+        state.model?.id,
+        eff,
+    ) !== undefined;
+    if (promptCache?.state === 'warm' && promptCache.expiresAt !== undefined && promptCache.expiresAt > now) {
+        const remainingMs = promptCache.expiresAt - now;
+        lines.push(`Estimated cache lifetime: ${formatDuration(remainingMs)} remaining (${formatPromptCacheCountdown(promptCache.expiresAt, now)}).`);
+        lines.push(`Last response cache activity: ${formatTokenCount(promptCache.cacheReadTokens)} read, ${formatTokenCount(promptCache.cacheWriteTokens)} written.`);
+    } else if (promptCache?.reason === 'compaction') {
+        lines.push('Estimated cache state: cold after context compaction; the next model request must establish the new prefix.');
+    } else if (promptCache?.reason === 'no-cache-activity') {
+        lines.push('Estimated cache state: cold; the last response reported no cache read or write.');
+    } else if (promptCache?.reason === 'expired'
+        || (promptCache?.state === 'warm' && promptCache.expiresAt !== undefined && promptCache.expiresAt <= now)) {
+        lines.push('Estimated cache state: cold; the locally calculated TTL has elapsed.');
+    } else if (countdownAvailable) {
+        lines.push('Estimated cache lifetime: waiting for the first reported cache read or write.');
+    } else if (cap.family === 'openai' && eff === 'short') {
+        lines.push('Cache countdown unavailable: standard OpenAI retention is variable rather than a fixed expiry.');
+    }
+    if (countdownAvailable) {
+        lines.push('The countdown is calculated locally from provider-reported cache activity; the API does not expose exact remaining TTL.');
+    }
+
     if (mode === 'auto' && !cap.forcedEffective) {
         if (cap.family === 'openai' || cap.family === 'auto') {
             lines.push('Auto picks long here because cache writes are free on this provider.');
@@ -1708,6 +1822,25 @@ function toggleContextActionPicker(anchor: HTMLElement): void {
 
     const picker = el('div', 'context-action-picker');
     picker.id = 'context-action-picker';
+
+    const windowToggle = contextWindowToggle(
+        state.contextUsage,
+        state.contextWindowMode,
+        formatTokenCount,
+    );
+    if (windowToggle) {
+        const windowItem = el('button', 'context-action-item') as HTMLButtonElement;
+        windowItem.type = 'button';
+        windowItem.textContent = windowToggle.label;
+        windowItem.title = windowToggle.title;
+        picker.appendChild(windowItem);
+        windowItem.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeContextActionPicker();
+            state.contextWindowMode = windowToggle.nextMode;
+            vscode.postMessage({ type: 'setContextWindowMode', mode: windowToggle.nextMode });
+        });
+    }
 
     const item = el('button', 'context-action-item') as HTMLButtonElement;
     item.type = 'button';
@@ -2732,6 +2865,7 @@ function reconcileTurnActivityIndicator(): void {
 
 window.setInterval(() => {
     if (state.providerActivity) reconcileTurnActivityIndicator();
+    refreshPromptCacheCountdown();
 }, 1_000);
 
 // The "answer draft" is a persistent DOM node pinned to the bottom of

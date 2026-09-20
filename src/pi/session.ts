@@ -9,7 +9,7 @@ import {
     type SessionRuntimePorts,
 } from '../core/ports/session-platform';
 import { acquireSessionLock } from '../core/session/session-lock-recovery';
-import type { SerializedAgentState, ModelInfo, SessionInfo, ContextUsageInfo, SkillInfo, ImageAttachment, FileAttachment, TranscriptPage } from '../shared/protocol';
+import type { CacheEffective, SerializedAgentState, ModelInfo, SessionInfo, ContextUsageInfo, SkillInfo, ImageAttachment, FileAttachment, TranscriptPage } from '../shared/protocol';
 import { TypedEventEmitter } from '../shared/typed-event';
 import { safeSerialize } from '../shared/safe-serialize';
 import { shouldDisplayChatMessage } from '../shared/message-visibility';
@@ -32,6 +32,10 @@ import { RAW_SESSION_ONLY_EVENT_KINDS } from '../shared/raw-protocol';
 import { disposeModelRuntime, getModelRuntime, reloadCredentials } from './auth';
 import { findModel, getAvailableModels, prepareModelRuntime, refreshModelRuntime, resetModelRuntimeState } from './models';
 import { createCodexMonitorExtension } from './codex-monitor';
+import {
+    createCacheRetentionPayloadHook,
+    type CacheRetentionRequest,
+} from './cache-retention-request';
 import { getStandardSkillPaths } from './standard-resources';
 import { filterBundledPackageSkills } from './bundled-packages';
 import { createClaudeContextExtension } from './claude-compat/context-extension';
@@ -50,6 +54,8 @@ import { parseTodoPromptGuidelines } from './todo/tool';
 import { installEditToolPreflight } from './tools/preflight-edit';
 import { createToolSelectionGuard } from './tool-selection-guard';
 import { higherRateAboveTokens, isContextUsageEstimated } from './context-usage';
+import { contextWindowTiersFor } from './model-metadata';
+import { contextWindowChoice, type ContextWindowChoice } from '../shared/context-window';
 import type { SubagentCoordinator } from './subagents/coordinator';
 import { SubagentManager } from './subagents/manager';
 import { PiChildSessionFactory, CHILD_BASH_TOOL, CHILD_SAFE_TOOLS } from './subagents/pi-child-session';
@@ -108,6 +114,9 @@ export class PiSessionManager {
     private _shutdownRequested = false;
     private _turnLifecycleOpen = false;
     private _sessionEntryToContextMessages?: (entry: any) => any[];
+    private _cacheRetentionOverride?: CacheEffective;
+    private _pendingCacheRetention?: CacheEffective;
+    private _currentCacheRetentionRequest?: CacheRetentionRequest;
 
     private _currentRawRecorder: RawRecorder | undefined;
     private readonly _rawSessionOnlyEventKinds: Set<string> = new Set(RAW_SESSION_ONLY_EVENT_KINDS);
@@ -127,8 +136,12 @@ export class PiSessionManager {
         this._outputChannel = outputChannel;
         this._secrets = secrets;
         PiSessionManager._instances.add(this);
+        const routeSessionEvent = this.events.asSessionListener();
         this._runtime = new PiSessionRuntime(
-            (session) => session.subscribe(this.events.asSessionListener()),
+            (session) => session.subscribe((event) => {
+                this._handleCacheRetentionEvent(event);
+                routeSessionEvent(event);
+            }),
         );
         this._backgroundNotificationUnsubscribe = this.events.onAll((event) => {
             if (event.type === 'agent_end') this._flushBackgroundSubagentNotifications();
@@ -142,6 +155,24 @@ export class PiSessionManager {
                 recorder.record(event.type, event);
             }
         });
+    }
+
+    private _handleCacheRetentionEvent(event: AgentSessionEvent): void {
+        if (event.type === 'turn_start') {
+            this._pendingCacheRetention = this._cacheRetentionOverride
+                ?? (process.env.PI_CACHE_RETENTION === 'long' ? 'long' : 'short');
+            this._currentCacheRetentionRequest = undefined;
+        } else if (event.type === 'message_end' && event.message?.role === 'assistant') {
+            if (this._currentCacheRetentionRequest) {
+                (event as any).piCodeCacheRetentionRequest = {
+                    ...this._currentCacheRetentionRequest,
+                };
+            }
+            // Authentication can fail before a payload is built. Keep no stale
+            // request record for that assistant response.
+            this._pendingCacheRetention = undefined;
+            this._currentCacheRetentionRequest = undefined;
+        }
     }
 
     get logger(): Logger {
@@ -158,6 +189,11 @@ export class PiSessionManager {
 
     get secrets(): SecretStore | undefined {
         return this._secrets;
+    }
+
+    /** Apply cache retention to this session's future provider requests. */
+    setCacheRetention(retention: CacheEffective): void {
+        this._cacheRetentionOverride = retention;
     }
 
     /** Shared JSONL storage for RawMode. Undefined when the host does not provide RawMode services. */
@@ -436,6 +472,19 @@ export class PiSessionManager {
             const { session, modelFallbackMessage } = await this._perf.time(
                 'session.createRuntime.createAgentSession',
                 () => createAgentSession(opts),
+            );
+            this._pendingCacheRetention = undefined;
+            this._currentCacheRetentionRequest = undefined;
+            const previousOnPayload = session.agent.onPayload;
+            session.agent.onPayload = createCacheRetentionPayloadHook(
+                previousOnPayload,
+                () => this._pendingCacheRetention
+                    ?? this._cacheRetentionOverride
+                    ?? (process.env.PI_CACHE_RETENTION === 'long' ? 'long' : 'short'),
+                (request) => {
+                    this._currentCacheRetentionRequest = request;
+                    this._pendingCacheRetention = undefined;
+                },
             );
             candidateSession = session;
             await this._perf.time('session.createRuntime.bindExtensions', () => this._bindExtensions(session));
@@ -1168,25 +1217,44 @@ export class PiSessionManager {
             percent,
             estimated,
             higherRateAboveTokens: this._getHigherRateAboveTokens(),
+            contextWindowChoice: this._getContextWindowChoice(),
         };
+    }
+
+    /**
+     * The alternative context windows the current model offers, when reaching
+     * its ceiling costs more than staying below it.
+     *
+     * @returns the pair, or undefined when the model runs at one window.
+     */
+    private _getContextWindowChoice(): ContextWindowChoice | undefined {
+        const tiers = contextWindowTiersFor(this._getRuntimeModel());
+        return tiers ? contextWindowChoice(tiers) : undefined;
+    }
+
+    /**
+     * The catalog copy of the open session's model.
+     *
+     * The runtime copy is authoritative: it is the object Pi Code corrects, and
+     * the session model can still be holding pre-correction metadata.
+     */
+    private _getRuntimeModel(): unknown {
+        const current: any = this._session?.model;
+        if (!current || !this._modelRuntime) return undefined;
+        return findModel(this._modelRuntime, getProviderId(current), current.id) ?? current;
     }
 
     /**
      * Input-token threshold above which the selected model switches to a
      * pricier tier, read from the model's own cost table so it follows catalog
-     * updates and documented corrections instead of a hardcoded number. The
-     * runtime copy is authoritative: it is the object Pi Code corrects, and the
-     * session model can still be holding pre-correction metadata.
+     * updates and documented corrections instead of a hardcoded number.
      *
      * @returns the threshold, or undefined when the model has one price at any
      * context size.
      */
     private _getHigherRateAboveTokens(): number | undefined {
-        const current: any = this._session?.model;
-        if (!current || !this._modelRuntime) return undefined;
-        return higherRateAboveTokens(
-            findModel(this._modelRuntime, getProviderId(current), current.id) ?? current,
-        );
+        const model = this._getRuntimeModel();
+        return model ? higherRateAboveTokens(model) : undefined;
     }
 
     async showModelPicker(): Promise<void> {

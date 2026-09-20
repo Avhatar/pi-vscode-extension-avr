@@ -1,6 +1,7 @@
 import type {
     AgentClientMessage,
     CacheMode,
+    ContextWindowMode,
     SerializedAgentState,
 } from '../../shared/agent-protocol';
 import type { TurnCompletionInfo } from '../../shared/turn-notification';
@@ -64,6 +65,13 @@ export type ChatHostDispatchResult =
 export interface ChatHostPreferencePort<TTab extends ChatHostTab> {
     getCacheMode(): CacheMode;
     setCacheMode(mode: CacheMode): Promise<void>;
+    getContextWindowMode(): ContextWindowMode;
+    /**
+     * Apply a context size to the shared model catalog and persist the choice.
+     * Every open tab's session picks the new number up, so the host republishes
+     * all of them afterwards.
+     */
+    setContextWindowMode(mode: ContextWindowMode): Promise<void>;
     getFavorites(): readonly string[];
     setFavorites(favorites: readonly string[]): Promise<void>;
     getProjectToolDefault(): ProjectToolSelectionDefault | undefined;
@@ -586,6 +594,14 @@ export class ChatHost<TTab extends ChatHostTab> {
                 await this._options.preferences.setCacheMode(intent.mode);
                 for (const candidate of this.tabs.values()) {
                     this._options.preferences.refreshCacheEffective(candidate);
+                    this._options.effects.publishState(candidate.id);
+                }
+                return;
+            case 'setContextWindowMode':
+                await this._options.preferences.setContextWindowMode(intent.mode);
+                // The context size lives on the shared model catalog, so this
+                // is never a single-tab change.
+                for (const candidate of this.tabs.values()) {
                     this._options.effects.publishState(candidate.id);
                 }
                 return;

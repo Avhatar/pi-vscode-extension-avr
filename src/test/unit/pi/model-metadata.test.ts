@@ -4,9 +4,13 @@ import { higherRateAboveTokens, isContextUsageEstimated } from '../../../pi/cont
 import {
     applyCodexCatalogMetadata,
     applyCodexLongContextExemptions,
+    applyContextWindowMode,
     applyDocumentedApiMetadata,
+    contextWindowTiersFor,
+    getActiveContextWindowMode,
     parseCodexModelCatalog,
     refreshModelMetadata,
+    resetContextWindowRegistry,
 } from '../../../pi/model-metadata';
 import {
     _resetCodexCatalogCacheForTests,
@@ -17,6 +21,9 @@ import {
 describe('provider model metadata', () => {
     beforeEach(() => {
         _resetCodexCatalogCacheForTests();
+        // The registry and the selected window are process-wide, like the
+        // runtime catalog they describe.
+        resetContextWindowRegistry();
     });
 
     it('uses the published direct OpenAI API window without hardcoding Codex', () => {
@@ -354,8 +361,125 @@ describe('Codex long-context exemption against the bundled SDK catalog', () => {
     });
 });
 
+describe('selectable context windows', () => {
+    beforeEach(() => {
+        _resetCodexCatalogCacheForTests();
+        resetContextWindowRegistry();
+    });
+
+    it('defaults a documented direct-API model to the window below the pricier tier', () => {
+        const models = [tieredModel('openai', 'gpt-5.6-sol', 272_000)];
+        const runtime = { getModels: () => models } as any;
+
+        expect(applyDocumentedApiMetadata(runtime)).toBe(0);
+        expect(models[0].contextWindow).toBe(272_000);
+        expect(contextWindowTiersFor(models[0])).toEqual({
+            base: 272_000,
+            ceiling: 1_050_000,
+            higherRateAboveTokens: 272_000,
+        });
+    });
+
+    it('defaults a Codex model to the conservative catalog window', () => {
+        const models = [tieredModel('openai-codex', 'gpt-5.6-sol', 272_000)];
+        const runtime = { getModels: () => models } as any;
+
+        applyCodexCatalogMetadata(runtime, [
+            { slug: 'gpt-5.6-sol', contextWindow: 272_000, maxContextWindow: 872_000 },
+        ]);
+
+        expect(models[0].contextWindow).toBe(272_000);
+    });
+
+    it('switches every model that offers a choice to the ceiling and back', () => {
+        const models = [
+            tieredModel('openai', 'gpt-5.6-sol', 272_000),
+            tieredModel('openai-codex', 'gpt-5.6-terra', 272_000),
+        ];
+        const runtime = { getModels: () => models } as any;
+        applyDocumentedApiMetadata(runtime);
+        applyCodexCatalogMetadata(runtime, [
+            { slug: 'gpt-5.6-terra', contextWindow: 272_000, maxContextWindow: 872_000 },
+        ]);
+
+        expect(applyContextWindowMode(runtime, 'max')).toBe(2);
+        expect(models.map(item => item.contextWindow)).toEqual([1_050_000, 872_000]);
+        expect(getActiveContextWindowMode()).toBe('max');
+
+        expect(applyContextWindowMode(runtime, 'standard')).toBe(2);
+        expect(models.map(item => item.contextWindow)).toEqual([272_000, 272_000]);
+    });
+
+    it('keeps the selected ceiling when the catalog is refreshed again', () => {
+        // The stale-while-revalidate path re-applies the catalog in the
+        // background; that must not silently undo the user's choice.
+        const models = [tieredModel('openai-codex', 'gpt-5.6-sol', 272_000)];
+        const runtime = { getModels: () => models } as any;
+        const catalog = [{ slug: 'gpt-5.6-sol', contextWindow: 272_000, maxContextWindow: 872_000 }];
+
+        applyCodexCatalogMetadata(runtime, catalog);
+        applyContextWindowMode(runtime, 'max');
+        expect(models[0].contextWindow).toBe(872_000);
+
+        expect(applyCodexCatalogMetadata(runtime, catalog)).toBe(0);
+        expect(models[0].contextWindow).toBe(872_000);
+    });
+
+    it('keeps the selected window when the documented override pass runs again', () => {
+        const models = [tieredModel('openai', 'gpt-5.6-sol', 272_000)];
+        const runtime = { getModels: () => models } as any;
+
+        applyDocumentedApiMetadata(runtime);
+        applyContextWindowMode(runtime, 'max');
+        expect(models[0].contextWindow).toBe(1_050_000);
+
+        expect(applyDocumentedApiMetadata(runtime)).toBe(0);
+        expect(models[0].contextWindow).toBe(1_050_000);
+    });
+
+    it('leaves a model with no pricier tier on its ceiling in either mode', () => {
+        // gpt-6-astra inside Codex: the exemption removes the multiplier, so
+        // the smaller window would cost headroom and save nothing.
+        const models = [codexAstra()];
+        models[0].contextWindow = 272_000;
+        const runtime = { getModels: () => models } as any;
+
+        applyCodexCatalogMetadata(runtime, [
+            { slug: 'gpt-6-astra', contextWindow: 272_000, maxContextWindow: 872_000 },
+        ]);
+        expect(models[0].contextWindow).toBe(272_000);
+
+        // Once the exemption strips the tier there is nothing left to choose.
+        expect(applyCodexLongContextExemptions(runtime)).toBe(1);
+        expect(models[0].contextWindow).toBe(872_000);
+        expect(contextWindowTiersFor(models[0])?.higherRateAboveTokens).toBeUndefined();
+
+        applyContextWindowMode(runtime, 'standard');
+        expect(models[0].contextWindow).toBe(872_000);
+    });
+
+    it('reports no tiers for a model the catalog never offered a choice for', () => {
+        expect(contextWindowTiersFor(model('anthropic', 'claude-opus-4-1', 200_000))).toBeUndefined();
+        expect(contextWindowTiersFor(undefined)).toBeUndefined();
+    });
+});
+
 function model(provider: string, id: string, contextWindow: number) {
     return { provider, id, contextWindow };
+}
+
+/** A model priced like the real GPT-5.x entries: 2x input above 272K. */
+function tieredModel(provider: string, id: string, contextWindow: number) {
+    return {
+        ...model(provider, id, contextWindow),
+        cost: {
+            input: 10,
+            output: 50,
+            cacheRead: 1,
+            cacheWrite: 12.5,
+            tiers: [{ inputTokensAbove: 272_000, input: 20, output: 75, cacheRead: 2, cacheWrite: 25 }],
+        },
+    };
 }
 
 /** The bundled Codex entry for GPT-6 Astra, long-context tier included. */

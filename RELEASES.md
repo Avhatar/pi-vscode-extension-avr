@@ -33,6 +33,7 @@ separate entries. Contributors can find the full per-build history in
 - **GPT-6 Astra** is available in the model picker with either an OpenAI API key or a ChatGPT subscription through Codex.
 - **DeepSeek V4.1 Flash** is available in the model picker with image input and tools.
 - **A warning before long context costs more.** The context chip turns yellow above the selected model's higher-price threshold. Its tooltip names that threshold and suggests compacting the conversation to reduce context. It follows the model's price table rather than a fixed token count.
+- **Choose how much context you pay for.** GPT-5.x and GPT-6 allow a far larger context window than their cheapest one, and everything past the smaller window is billed at the more expensive long-context rate. Chats now start on the cheaper window and compact before crossing that line. Click the context chip in the footer to raise the limit to the model's full ceiling, or to come back down — the menu names both token counts and warns when coming back down will compact the conversation first. The choice applies to every chat and is remembered. Models whose larger window costs no more, such as Astra through Codex, keep their full ceiling and offer no such choice.
 
 ### Changed
 
@@ -44,7 +45,7 @@ separate entries. Contributors can find the full per-build history in
 
 - **Messages sent during compaction are no longer lost.** They queue until the session is free, including during the short wrap-up after a response ends. The input explains when the agent is compacting; `Ctrl+Enter` queues then instead of trying to steer a response that is not running.
 - **Retired DeepSeek aliases now match V4.1 Flash.** V4 Flash and V4 Flash Vision Exp accept image attachments and use corrected pricing while DeepSeek routes those names to V4.1 Flash.
-- **OpenAI and Codex context windows are accurate.** Codex uses the maximum allowance returned by your account for Astra and other large-context models. The direct OpenAI API reports the full 1,050,000-token window for GPT-5.4, GPT-5.5, and Astra instead of 272,000.
+- **OpenAI and Codex context windows are accurate.** Codex reads the allowance your own account reports for Astra and other large-context models, and the direct OpenAI API knows the full 1,050,000-token window for GPT-5.4, GPT-5.5, and Astra instead of the published 272,000. Which of a model's two windows a chat runs at is yours to pick — see *Choose how much context you pay for* above.
 - **Astra on Codex no longer shows an inapplicable long-context surcharge.** Its cost table and context warning respect the Codex exemption above 272,000 tokens; the direct OpenAI API still uses its long-context tier.
 - **DeepSeek spend estimates account for peak hours and current V4 Pro prices.** Last-turn and daily figures include double rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. The rate is chosen at turn start, so turns spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session figure remains the SDK's base-rate total.
 - **DeepSeek child agents and context compactions are no longer omitted from the daily estimate.** Resumed, failed, and cancelled child runs contribute only the cost of that invocation, without replaying their earlier transcript cost.

@@ -1872,6 +1872,39 @@ body[data-mode="panel"] .input-details-footer {
     opacity: 0.8;
 }
 
+.footer-cache-lifetime {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 6px;
+    padding-left: 6px;
+    border-left: 1px solid var(--vscode-widget-border, var(--border));
+    color: var(--vscode-descriptionForeground, var(--muted-fg));
+    font-variant-numeric: tabular-nums;
+    font-style: normal;
+}
+
+.footer-cache-lifetime--warm {
+    color: var(--vscode-testing-iconPassed, var(--vscode-charts-green, var(--fg)));
+}
+
+.footer-cache-lifetime--expiring {
+    color: var(--vscode-editorWarning-foreground, var(--warning-fg));
+}
+
+.footer-cache-lifetime--urgent,
+.footer-cache-lifetime--cold {
+    color: var(--vscode-errorForeground, var(--error-fg));
+}
+
+.footer-cache-lifetime--unknown {
+    color: var(--vscode-descriptionForeground, var(--muted-fg));
+}
+
+.footer-cache-lifetime-icon {
+    line-height: 1;
+}
+
 .footer-thinking {
     font-size: 12px;
     padding: 2px 8px;
@@ -1979,8 +2012,10 @@ body[data-mode="panel"] .input-details-footer {
     position: absolute;
     bottom: 100%;
     margin-bottom: 6px;
-    width: min(140px, calc(100% - 12px));
-    min-width: 0;
+    /* Grows for the context-window item's label, stays tight when the picker
+       only offers Compact. */
+    width: max-content;
+    min-width: min(140px, calc(100% - 12px));
     max-width: calc(100% - 12px);
     background: var(--vscode-editorWidget-background, var(--bg));
     border: 1px solid var(--vscode-editorWidget-border, rgba(255, 255, 255, 0.1));

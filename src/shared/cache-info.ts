@@ -19,7 +19,7 @@
 export type CacheFamily =
     /** Anthropic-style explicit cache_control markers; `long` = 1h with ~2× write cost. */
     | 'anthropic'
-    /** OpenAI-style prompt_cache_key + prompt_cache_retention; `long` = 24h, writes effectively free. */
+    /** OpenAI-style prompt caching; `long` = model-specific 30m or 24h, writes effectively free. */
     | 'openai'
     /** Backend caches automatically by prefix; cacheRetention option is largely cosmetic, but writes are free. */
     | 'auto'
@@ -57,6 +57,9 @@ const ANTHROPIC_PROVIDERS = new Set([
 
 const OPENAI_PROVIDERS = new Set([
     'openai',
+]);
+
+const OPENAI_PROVIDER_MANAGED_CACHE_PROVIDERS = new Set([
     'azure-openai-responses',
     'openai-codex',
 ]);
@@ -147,14 +150,27 @@ export function getCacheCapability(provider: string | undefined, modelId?: strin
         };
     }
 
+    if (OPENAI_PROVIDER_MANAGED_CACHE_PROVIDERS.has(provider)) {
+        return {
+            family: 'provider-managed',
+            shortLabel: 'provider-managed',
+            longLabel: 'not exposed',
+            writeFree: true,
+            chipActive: false,
+            forcedEffective: 'short',
+            chipLabel: 'provider',
+            note: 'This adapter sends a stable cache key but no selectable retention value, so the provider owns expiry and Pi Code cannot calculate a countdown.',
+        };
+    }
+
     if (OPENAI_PROVIDERS.has(provider)) {
         return {
             family: 'openai',
-            shortLabel: '5 min',
-            longLabel: '24 h',
+            shortLabel: '5–10 min+',
+            longLabel: '30 min / 24 h',
             writeFree: true,
             chipActive: true,
-            note: 'OpenAI-style prompt_cache_key + retention. Writes are free, so long is always at least as cheap as short.',
+            note: 'OpenAI-style prompt caching. Standard retention is variable; long mode requests the selected model\'s supported fixed window (30 min or 24 h) and shows it after reported cache activity.',
         };
     }
 
@@ -225,4 +241,217 @@ export function getCacheCapability(provider: string | undefined, modelId?: strin
         chipActive: true,
         note: `Unrecognised provider "${provider}"; cache behaviour depends on upstream.`,
     };
+}
+
+export type PromptCacheRetention = 'short' | 'long';
+export type PromptCacheState = 'warm' | 'cold';
+export type PromptCacheColdReason = 'no-cache-activity' | 'compaction' | 'expired';
+
+/** Provider cache activity projected to the UI. Expiry is a local TTL estimate. */
+export interface PromptCacheStatus {
+    state: PromptCacheState;
+    observedAt: number;
+    retention: PromptCacheRetention;
+    ttlMs: number;
+    expiresAt?: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    reason?: PromptCacheColdReason;
+}
+
+/** Per-tab observation retained with provider/model identity for safe model switching. */
+export interface PromptCacheObservation extends PromptCacheStatus {
+    provider: string;
+    modelId: string;
+}
+
+export interface PromptCacheUsageLike {
+    cacheRead?: number;
+    cacheWrite?: number;
+    /** Anthropic's provider-reported subset written with one-hour retention. */
+    cacheWrite1h?: number;
+}
+
+const FIVE_MINUTES_MS = 5 * 60_000;
+const THIRTY_MINUTES_MS = 30 * 60_000;
+const ONE_HOUR_MS = 60 * 60_000;
+const TWENTY_FOUR_HOURS_MS = 24 * ONE_HOUR_MS;
+
+/**
+ * Return a deterministic-enough TTL for a visible countdown.
+ *
+ * Anthropic and Bedrock-Claude publish fixed 5m/1h inactivity windows. Direct
+ * OpenAI reports its concrete 30m/24h request through the payload hook instead
+ * of this provider-only lookup. Provider-managed, routed, and implicit caches stay hidden.
+ */
+export function getPromptCacheTtlMs(
+    provider: string | undefined,
+    modelId: string | undefined,
+    retention: PromptCacheRetention,
+): number | undefined {
+    const capability = getCacheCapability(provider, modelId);
+    if ((provider === 'anthropic' || provider === 'amazon-bedrock')
+        && capability.family === 'anthropic') {
+        return retention === 'long' ? ONE_HOUR_MS : FIVE_MINUTES_MS;
+    }
+    // Direct OpenAI long retention is model-specific: newer explicit-cache
+    // models request 30m while other supported models request 24h. The concrete
+    // payload hook reports which one it applied; provider/model alone is not
+    // enough to display a pre-request countdown.
+    return undefined;
+}
+
+/** Build one finalized response's cache observation from normalized SDK usage. */
+export function createPromptCacheObservation(input: {
+    provider: string;
+    modelId: string;
+    retention: PromptCacheRetention;
+    requestedTtlMs?: number;
+    usage?: PromptCacheUsageLike;
+    requestStartedAt: number;
+    observedAt: number;
+}): PromptCacheObservation | undefined {
+    const cacheReadTokens = finiteTokenCount(input.usage?.cacheRead);
+    const cacheWriteTokens = finiteTokenCount(input.usage?.cacheWrite);
+    const retention = finiteTokenCount(input.usage?.cacheWrite1h) > 0
+        ? 'long'
+        : input.retention;
+    const ttlMs = resolveObservedPromptCacheTtlMs(
+        input.provider,
+        input.modelId,
+        retention,
+        input.requestedTtlMs,
+    );
+    if (ttlMs === undefined) return undefined;
+
+    const common = {
+        provider: input.provider,
+        modelId: input.modelId,
+        observedAt: input.observedAt,
+        retention,
+        ttlMs,
+        cacheReadTokens,
+        cacheWriteTokens,
+    };
+    if (cacheReadTokens + cacheWriteTokens <= 0) {
+        return { ...common, state: 'cold', reason: 'no-cache-activity' };
+    }
+
+    const requestStartedAt = Number.isFinite(input.requestStartedAt) && input.requestStartedAt >= 0
+        ? input.requestStartedAt
+        : input.observedAt;
+    return {
+        ...common,
+        state: 'warm',
+        expiresAt: requestStartedAt + ttlMs,
+    };
+}
+
+/** Hide stale observations from another model and turn elapsed entries cold. */
+export function projectPromptCacheStatus(
+    observation: PromptCacheObservation | undefined,
+    provider: string | undefined,
+    modelId: string | undefined,
+    now: number,
+): PromptCacheStatus | undefined {
+    if (!observation || observation.provider !== provider || observation.modelId !== modelId) {
+        return undefined;
+    }
+    const { provider: _provider, modelId: _modelId, ...status } = observation;
+    if (status.state === 'warm' && (status.expiresAt === undefined || status.expiresAt <= now)) {
+        const { expiresAt: _expiresAt, ...cold } = status;
+        return {
+            ...cold,
+            state: 'cold',
+            reason: 'expired',
+        };
+    }
+    return status;
+}
+
+/** Compact countdown label used inside the cache selector. */
+export function formatPromptCacheCountdown(expiresAt: number, now: number): string {
+    const remainingMs = Math.max(0, expiresAt - now);
+    if (remainingMs <= 0) return 'cold';
+    if (remainingMs >= ONE_HOUR_MS) {
+        const totalMinutes = Math.ceil(remainingMs / 60_000);
+        const hours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
+        return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+    }
+    const totalSeconds = Math.ceil(remainingMs / 1_000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+/** Validate one cache observation replayed from an untrusted session file. */
+export function parsePromptCacheObservation(value: unknown): PromptCacheObservation | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const record = value as Record<string, unknown>;
+    if (typeof record.provider !== 'string' || !record.provider) return undefined;
+    if (typeof record.modelId !== 'string' || !record.modelId) return undefined;
+    if (record.state !== 'warm' && record.state !== 'cold') return undefined;
+    if (record.retention !== 'short' && record.retention !== 'long') return undefined;
+    if (!isFiniteNonNegative(record.observedAt)) return undefined;
+    if (!isFinitePositive(record.ttlMs)) return undefined;
+    // OpenAI's 30m-vs-24h capability lives in model metadata that is not
+    // available while parsing an untrusted session row. Restore conservatively;
+    // a new live response will re-establish the timer from the final payload.
+    if (record.provider === 'openai') return undefined;
+    const expectedTtlMs = resolveObservedPromptCacheTtlMs(
+        record.provider,
+        record.modelId,
+        record.retention,
+        record.ttlMs,
+    );
+    if (expectedTtlMs === undefined || record.ttlMs !== expectedTtlMs) return undefined;
+    if (!isFiniteNonNegative(record.cacheReadTokens)) return undefined;
+    if (!isFiniteNonNegative(record.cacheWriteTokens)) return undefined;
+    if (record.state === 'warm' && !isFiniteNonNegative(record.expiresAt)) return undefined;
+    const allowedReasons: PromptCacheColdReason[] = ['no-cache-activity', 'compaction', 'expired'];
+    if (record.reason !== undefined && !allowedReasons.includes(record.reason as PromptCacheColdReason)) {
+        return undefined;
+    }
+
+    return {
+        provider: record.provider,
+        modelId: record.modelId,
+        state: record.state,
+        observedAt: record.observedAt,
+        retention: record.retention,
+        ttlMs: record.ttlMs,
+        ...(isFiniteNonNegative(record.expiresAt) ? { expiresAt: record.expiresAt } : {}),
+        cacheReadTokens: record.cacheReadTokens,
+        cacheWriteTokens: record.cacheWriteTokens,
+        ...(record.reason ? { reason: record.reason as PromptCacheColdReason } : {}),
+    };
+}
+
+function resolveObservedPromptCacheTtlMs(
+    provider: string,
+    modelId: string,
+    retention: PromptCacheRetention,
+    requestedTtlMs: number | undefined,
+): number | undefined {
+    const fixedTtlMs = getPromptCacheTtlMs(provider, modelId, retention);
+    if (fixedTtlMs !== undefined) return fixedTtlMs;
+    if (provider === 'openai'
+        && retention === 'long'
+        && (requestedTtlMs === THIRTY_MINUTES_MS || requestedTtlMs === TWENTY_FOUR_HOURS_MS)) {
+        return requestedTtlMs;
+    }
+    return undefined;
+}
+
+function finiteTokenCount(value: number | undefined): number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function isFiniteNonNegative(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isFinitePositive(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }

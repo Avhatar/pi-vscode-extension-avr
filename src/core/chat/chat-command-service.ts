@@ -2,6 +2,7 @@ import type {
     AgentClientMessage,
     AgentServerMessage,
     CacheMode,
+    ContextWindowMode,
 } from '../../shared/agent-protocol';
 import type { FileMentionsPort } from '../ports/chat-platform';
 import {
@@ -26,6 +27,7 @@ export interface ChatCommandSession {
 
 export type ChatCommandIntent =
     | { readonly type: 'setCacheMode'; readonly mode: CacheMode }
+    | { readonly type: 'setContextWindowMode'; readonly mode: ContextWindowMode }
     | { readonly type: 'setModel'; readonly provider: string; readonly modelId: string }
     | { readonly type: 'setThinkingLevel'; readonly level: string }
     | { readonly type: 'toggleFavorite'; readonly provider: string; readonly modelId: string }
@@ -110,6 +112,8 @@ export class ChatCommandService {
                 return {};
             case 'setCacheMode':
                 return { intent: { type: 'setCacheMode', mode: message.mode } };
+            case 'setContextWindowMode':
+                return { intent: { type: 'setContextWindowMode', mode: message.mode } };
             case 'setTodoEnabled':
             case 'setSubagentsEnabled':
             case 'setPlanModeEnabled':

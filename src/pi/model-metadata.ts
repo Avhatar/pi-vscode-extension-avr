@@ -1,9 +1,16 @@
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import {
+    DEFAULT_CONTEXT_WINDOW_MODE,
+    selectContextWindow,
+    type ContextWindowMode,
+    type ContextWindowTiers,
+} from '../shared/context-window';
 import { extractCodexAccountId } from './codex-auth';
 import {
     getCachedCodexCatalog,
     setCachedCodexCatalog,
 } from './codex-catalog-cache';
+import { higherRateAboveTokens } from './context-usage';
 
 const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
 // GPT-6 Astra declares `minimal_client_version: 0.153.0`, so any lower value
@@ -92,6 +99,102 @@ const DOCUMENTED_API_OVERRIDES: readonly ContextWindowOverride[] = [
  */
 const CODEX_CATALOG_FRESH_TTL_MS = 24 * 60 * 60_000;
 const catalogRequests = new Map<string, Promise<CodexCatalogModel[]>>();
+
+/**
+ * The conservative window and the ceiling for every model that offers both.
+ *
+ * Applying either value overwrites `model.contextWindow` on the shared runtime
+ * catalog, so the other number would be lost — this registry is what makes the
+ * choice reversible. It is keyed by `provider/id` rather than held on the model
+ * object because the SDK's `Model` type owns that shape.
+ */
+const contextWindowRegistry = new Map<string, { base: number; ceiling: number }>();
+
+/**
+ * The window every registered model is currently set to. Process-wide on
+ * purpose: `ModelRuntime` is a singleton (`src/pi/auth.ts`), so all tabs read
+ * the very same model objects and a per-tab window is not expressible here.
+ */
+let activeContextWindowMode: ContextWindowMode = DEFAULT_CONTEXT_WINDOW_MODE;
+
+function modelKey(model: { provider?: string; id?: string }): string {
+    return `${model.provider ?? ''}/${model.id ?? ''}`;
+}
+
+/**
+ * Compose the full tier facts for a model: the recorded windows plus the
+ * pricier-tier threshold, read live from the model's own cost table so a tier
+ * removed later (see `applyCodexLongContextExemptions`) is honoured whatever
+ * order the correction passes run in.
+ */
+export function contextWindowTiersFor(model: unknown): ContextWindowTiers | undefined {
+    if (!model || typeof model !== 'object') return undefined;
+    const recorded = contextWindowRegistry.get(modelKey(model as { provider?: string; id?: string }));
+    if (!recorded) return undefined;
+    return { ...recorded, higherRateAboveTokens: higherRateAboveTokens(model) };
+}
+
+/** The window mode currently applied to the shared model catalog. */
+export function getActiveContextWindowMode(): ContextWindowMode {
+    return activeContextWindowMode;
+}
+
+/**
+ * Record a model's two windows and set `contextWindow` to the selected one.
+ *
+ * @returns true when the applied window changed.
+ */
+function registerContextWindow(model: any, base: number, ceiling: number): boolean {
+    contextWindowRegistry.set(modelKey(model), { base, ceiling });
+    return applyActiveContextWindow(model);
+}
+
+/** Set one already-registered model's `contextWindow` from the active mode. */
+function applyActiveContextWindow(model: any): boolean {
+    const tiers = contextWindowTiersFor(model);
+    if (!tiers) return false;
+    const contextWindow = selectContextWindow(tiers, activeContextWindowMode);
+    if (contextWindow <= 0 || model.contextWindow === contextWindow) return false;
+    model.contextWindow = contextWindow;
+    return true;
+}
+
+/**
+ * Record the window to apply, without touching a catalog.
+ *
+ * Callers use this before the model runtime exists: models registered later
+ * (first catalog load, background Codex refresh) then come up on the selected
+ * window instead of the default.
+ */
+export function setActiveContextWindowMode(mode: ContextWindowMode): void {
+    activeContextWindowMode = mode;
+}
+
+/**
+ * Switch every model that offers a choice to the requested window.
+ *
+ * Callers own the consequences: an open session holds its own copy of the model
+ * and picks the new number up through `refreshCurrentModelMetadata`.
+ *
+ * @returns the number of models whose window changed.
+ */
+export function applyContextWindowMode(
+    runtime: Pick<ModelRuntime, 'getModels'>,
+    mode: ContextWindowMode,
+): number {
+    setActiveContextWindowMode(mode);
+    let changed = 0;
+    for (const model of runtime.getModels()) {
+        if (applyActiveContextWindow(model)) changed += 1;
+    }
+    return changed;
+}
+
+/** Reset process-wide catalog state. Exported for tests only. */
+export function resetContextWindowRegistry(): void {
+    contextWindowRegistry.clear();
+    activeContextWindowMode = DEFAULT_CONTEXT_WINDOW_MODE;
+}
 
 /**
  * Refresh account-specific Codex context windows and direct-API fallbacks.
@@ -210,14 +313,21 @@ export function applyDocumentedApiMetadata(
 ): number {
     let corrected = 0;
     for (const model of runtime.getModels()) {
+        // Once this model is registered, `contextWindow` is our own output
+        // rather than the catalog's input, so the "still the documented
+        // upstream value" guard has to compare against what the catalog first
+        // reported. Otherwise re-running this pass after the user picked a
+        // window would either miss the model or overwrite their choice.
+        const upstreamValue = contextWindowRegistry.get(modelKey(model))?.base ?? model.contextWindow;
         const override = DOCUMENTED_API_OVERRIDES.find(candidate =>
             candidate.provider === model.provider
             && candidate.modelIds.includes(model.id)
-            && candidate.upstreamValue === model.contextWindow,
+            && candidate.upstreamValue === upstreamValue,
         );
         if (!override) continue;
-        model.contextWindow = override.correctedValue;
-        corrected += 1;
+        if (registerContextWindow(model, override.upstreamValue, override.correctedValue)) {
+            corrected += 1;
+        }
     }
     return corrected;
 }
@@ -228,9 +338,10 @@ export function applyDocumentedApiMetadata(
  * `context_window` is the conservative window the account starts with and
  * `max_context_window` is the ceiling the same account may use: the upstream
  * Codex client reads the first by default and clamps an explicit
- * `model_context_window` to the second. Pi Code has no such opt-in, so it uses
- * the ceiling — that is what makes a large-context model usable at all, and the
- * footer marks the point where the pricier long-context tier begins.
+ * `model_context_window` to the second. Pi Code records both and applies the
+ * one the user selected — the ceiling is what makes a large-context model
+ * usable at all, but reaching it crosses into the pricier long-context tier,
+ * so the conservative window is the default.
  */
 export function applyCodexCatalogMetadata(
     runtime: Pick<ModelRuntime, 'getModels'>,
@@ -242,13 +353,11 @@ export function applyCodexCatalogMetadata(
         if (model.provider !== 'openai-codex') continue;
         const remote = bySlug.get(model.id);
         if (!remote) continue;
-        const contextWindow = remote.maxContextWindow !== undefined
+        const ceiling = remote.maxContextWindow !== undefined
             && remote.maxContextWindow > remote.contextWindow
             ? remote.maxContextWindow
             : remote.contextWindow;
-        if (model.contextWindow === contextWindow) continue;
-        model.contextWindow = contextWindow;
-        corrected += 1;
+        if (registerContextWindow(model, remote.contextWindow, ceiling)) corrected += 1;
     }
     return corrected;
 }
@@ -290,6 +399,10 @@ export function applyCodexLongContextExemptions(
         const cost = model.cost as MutableModelCost | undefined;
         if (!cost || !isExemptLongContextCost(cost, exemption)) continue;
         cost.tiers = cost.tiers!.filter(tier => tier.inputTokensAbove !== CODEX_LONG_CONTEXT_THRESHOLD);
+        // Removing the tier removes the reason to hold this model to the
+        // smaller window, so re-resolve it here instead of relying on this pass
+        // running before the model is registered.
+        applyActiveContextWindow(model);
         corrected += 1;
     }
     return corrected;

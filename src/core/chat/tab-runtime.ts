@@ -6,6 +6,7 @@ import type {
     DeepSeekTurnUsage,
     ProviderActivity,
 } from '../../shared/agent-protocol';
+import type { PromptCacheObservation } from '../../shared/cache-info';
 import type { ProjectToolSelectionDefault } from '../../shared/project-tool-default';
 import type { SubagentStatEntry, ToolStatEntry } from '../../shared/tool-timing';
 
@@ -22,6 +23,7 @@ export interface TabMessageMeta {
     messageEndTime: number;
     codexTurn?: CodexTurnUsage;
     deepSeekTurn?: DeepSeekTurnUsage;
+    promptCache?: PromptCacheObservation;
     turnDurationMs?: number;
     totalTurnDurationMs?: number;
     toolStats?: ToolStatEntry[];
@@ -144,6 +146,8 @@ export class TabRuntime<
     lastTurnEndAt: number;
     maxIdleGapMs: number;
     cacheEffective: CacheEffective;
+    /** Last finalized cache observation, scoped to the provider/model that produced it. */
+    promptCacheObservation?: PromptCacheObservation;
     readonly pendingTools: Map<string, { name: string; startTime: number; args?: unknown }>;
     /** Wall-clock duration of every finished tool call, keyed by tool call id. */
     readonly toolDurations: Map<string, number>;
@@ -216,6 +220,7 @@ export class TabRuntime<
         this.lastTurnEndAt = 0;
         this.maxIdleGapMs = 0;
         this.cacheEffective = 'short';
+        this.promptCacheObservation = undefined;
         this.pendingTools = new Map();
         this.toolDurations = new Map();
         this.turnToolStats = new Map();
@@ -381,6 +386,7 @@ export class TabRuntime<
         this.queuedRetryAttempts = 0;
         this.lastTurnEndAt = 0;
         this.maxIdleGapMs = 0;
+        this.promptCacheObservation = undefined;
     }
 
     disposeResources(): Promise<void> {

@@ -46,6 +46,7 @@ function createHarness() {
     };
     const commands = { dispatch: vi.fn(async () => ({})) };
     let cacheMode: 'auto' | 'short' | 'long' = 'auto';
+    let contextWindowMode: 'standard' | 'max' = 'standard';
     let favorites = ['provider:model'];
     let nextId = 1;
     const factory = vi.fn(async (request: any) => {
@@ -69,6 +70,8 @@ function createHarness() {
     const preferences = {
         getCacheMode: () => cacheMode,
         setCacheMode: vi.fn(async (mode: typeof cacheMode) => { cacheMode = mode; }),
+        getContextWindowMode: () => contextWindowMode,
+        setContextWindowMode: vi.fn(async (mode: typeof contextWindowMode) => { contextWindowMode = mode; }),
         getFavorites: () => favorites,
         setFavorites: vi.fn(async (next: readonly string[]) => { favorites = [...next]; }),
         getProjectToolDefault: vi.fn(() => undefined),
@@ -113,6 +116,8 @@ function createHarness() {
         stateContext: vi.fn(() => ({
             cacheMode,
             getCacheEffective: () => 'short' as const,
+
+            contextWindowMode: 'standard' as const,
             getFileUndoViewEnabled: () => false,
             marker: 'state-context',
         } as any)),
@@ -132,6 +137,7 @@ function createHarness() {
         created,
         order,
         getCacheMode: () => cacheMode,
+        getContextWindowMode: () => contextWindowMode,
         getFavorites: () => favorites,
     };
 }
@@ -298,6 +304,27 @@ describe('portable ChatHost', () => {
             expect.objectContaining({ message: 'locked' }),
         );
         expect(effects.publishState).toHaveBeenLastCalledWith('restored-c');
+    });
+
+    it('republishes every tab when the context window changes', async () => {
+        // The window lives on the process-wide model catalog, so a change made
+        // in one tab is visible in all of them and none may keep a stale footer.
+        const { host, commands, preferences, effects, getContextWindowMode } = createHarness();
+        const first = createTab('tab-1');
+        const second = createTab('tab-2');
+        host.register(first, { activate: true });
+        host.register(second);
+        effects.publishState.mockClear();
+
+        commands.dispatch.mockResolvedValueOnce({
+            intent: { type: 'setContextWindowMode', mode: 'max' },
+        });
+        await host.dispatch({ type: 'setContextWindowMode', mode: 'max' }, first.id);
+
+        expect(preferences.setContextWindowMode).toHaveBeenCalledWith('max');
+        expect(getContextWindowMode()).toBe('max');
+        expect(effects.publishState).toHaveBeenCalledWith('tab-1');
+        expect(effects.publishState).toHaveBeenCalledWith('tab-2');
     });
 
     it('routes semantic commands and executes session, tab, and preference intents', async () => {
