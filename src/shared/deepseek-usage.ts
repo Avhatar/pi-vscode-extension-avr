@@ -4,8 +4,11 @@ import type {
     DeepSeekUsageSnapshot,
 } from './agent-protocol';
 
-/** Peak hours run at twice the off-peak rate. */
-const DEEPSEEK_PEAK_MULTIPLIER = 2;
+/**
+ * Off-peak hours run at half the peak rate, which is the rate the bundled
+ * catalog quotes. DeepSeek publishes the discount as a straight 50% off.
+ */
+const DEEPSEEK_OFF_PEAK_MULTIPLIER = 0.5;
 
 /** UTC [startHour, endHour) windows DeepSeek charges peak rates in, weekdays only. */
 const DEEPSEEK_PEAK_WINDOWS_UTC: readonly (readonly [number, number])[] = [[1, 4], [6, 10]];
@@ -74,13 +77,14 @@ export function computeDeepSeekTurnUsage(
  * hours are 01:00-04:00 and 06:00-10:00 UTC, Monday through Friday; every other
  * hour is off-peak.
  *
- * The SDK prices DeepSeek turns at the off-peak rates, so the peak multiplier
- * has to be applied where the spend is accounted. It is evaluated once, when
- * the turn starts: a turn spans several provider requests and DeepSeek prices
- * each request when it arrives, which this cannot model exactly.
+ * The bundled catalog quotes the peak rates, so a peak turn is booked at face
+ * value and the off-peak discount has to be applied where the spend is
+ * accounted. It is evaluated once, when the turn starts: a turn spans several
+ * provider requests and DeepSeek prices each request when it arrives, which
+ * this cannot model exactly.
  */
 export function deepSeekRateMultiplier(at: number): number {
-    return isDeepSeekPeakHour(at) ? DEEPSEEK_PEAK_MULTIPLIER : 1;
+    return isDeepSeekPeakHour(at) ? 1 : DEEPSEEK_OFF_PEAK_MULTIPLIER;
 }
 
 /** Whether `at` falls inside one of DeepSeek's weekday peak windows. */

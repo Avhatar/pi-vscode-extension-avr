@@ -20,6 +20,8 @@ export interface ChatCommandSession {
     setModel(provider: string, modelId: string): Promise<void>;
     setThinkingLevel(level: string): void;
     getSessions(): Promise<any[]>;
+    /** Copy this session's branch into a new session file and return its path. */
+    forkSession(entryId?: string): Promise<string>;
     getTranscriptPage(sessionId: string, beforeEntryId: string, limit?: number): unknown;
     readonly session?: { readonly sessionId?: string };
     getSkills(): any[];
@@ -34,6 +36,7 @@ export type ChatCommandIntent =
     | { readonly type: 'newSession' }
     | { readonly type: 'loadSession'; readonly sessionPath: string }
     | { readonly type: 'createTab' }
+    | { readonly type: 'forkSession'; readonly entryId?: string }
     | { readonly type: 'closeTab'; readonly tabId: string }
     | { readonly type: 'switchTab'; readonly tabId: string }
     | { readonly type: 'setTodoEnabled'; readonly enabled: boolean }
@@ -207,6 +210,8 @@ export class ChatCommandService {
             }
             case 'createTab':
                 return { intent: { type: 'createTab' } };
+            case 'forkChat':
+                return { intent: { type: 'forkSession', entryId: message.entryId } };
             case 'closeTab':
                 return { intent: { type: 'closeTab', tabId: message.tabId } };
             case 'switchTab':

@@ -4,7 +4,7 @@ import * as fs from 'fs';
 
 export function run(): Promise<void> {
     const mocha = new Mocha({
-        ui: 'bdd',
+        ui: 'tdd',
         color: true,
         timeout: 120_000,
     });

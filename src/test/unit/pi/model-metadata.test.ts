@@ -53,6 +53,38 @@ describe('provider model metadata', () => {
         expect(models[1].contextWindow).toBe(272_000);
     });
 
+    it.each(['gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol'])(
+        'offers the documented direct-API ceiling for %s without changing Codex or newer metadata',
+        (id) => {
+            const newer = tieredModel('openai', id, 500_000);
+            expect(applyDocumentedApiMetadata({ getModels: () => [newer] } as any)).toBe(0);
+            expect(newer.contextWindow).toBe(500_000);
+            expect(contextWindowTiersFor(newer)).toBeUndefined();
+
+            const models = [
+                tieredModel('openai', id, 272_000),
+                tieredModel('openai-codex', id, 272_000),
+            ];
+            const runtime = { getModels: () => models } as any;
+
+            applyDocumentedApiMetadata(runtime);
+            expect(contextWindowTiersFor(models[0])).toEqual({
+                base: 272_000,
+                ceiling: 1_050_000,
+                higherRateAboveTokens: 272_000,
+            });
+            expect(models.map(item => item.contextWindow)).toEqual([272_000, 272_000]);
+            expect(contextWindowTiersFor(models[1])).toBeUndefined();
+
+            expect(applyContextWindowMode(runtime, 'max')).toBe(1);
+            expect(models.map(item => item.contextWindow)).toEqual([1_050_000, 272_000]);
+            expect(applyDocumentedApiMetadata(runtime)).toBe(0);
+            expect(models[0].contextWindow).toBe(1_050_000);
+            expect(applyContextWindowMode(runtime, 'standard')).toBe(1);
+            expect(models[0].contextWindow).toBe(272_000);
+        },
+    );
+
     it('parses and applies the account-specific Codex catalog window', () => {
         const models = [
             model('openai-codex', 'gpt-5.6-sol', 372_000),

@@ -69,6 +69,8 @@ describe('portable ChatCommandService', () => {
             [{ type: 'newSession' }, { type: 'newSession' }],
             [{ type: 'loadSession', sessionPath: '/session' }, { type: 'loadSession', sessionPath: '/session' }],
             [{ type: 'createTab' }, { type: 'createTab' }],
+            [{ type: 'forkChat' }, { type: 'forkSession', entryId: undefined }],
+            [{ type: 'forkChat', entryId: 'entry-7' }, { type: 'forkSession', entryId: 'entry-7' }],
             [{ type: 'closeTab', tabId: 'tab-2' }, { type: 'closeTab', tabId: 'tab-2' }],
             [{ type: 'switchTab', tabId: 'tab-2' }, { type: 'switchTab', tabId: 'tab-2' }],
             [{ type: 'setTodoEnabled', enabled: false }, { type: 'setTodoEnabled', enabled: false }],

@@ -5,7 +5,11 @@
     "declarationMap": false,
     "outDir": "out",
     "rootDir": "src",
-    "sourceMap": true
+    "sourceMap": true,
+    // TypeScript 7 no longer pulls every `@types/*` package in for a project
+    // this narrow, so the integration suite's ambient dependencies are named
+    // explicitly instead of being inherited by accident.
+    "types": ["node", "mocha"]
   },
   "include": ["src/test/integration/**/*.ts"],
   "exclude": ["node_modules", "out"]

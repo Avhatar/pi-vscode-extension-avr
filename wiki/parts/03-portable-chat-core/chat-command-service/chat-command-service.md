@@ -17,9 +17,9 @@ Two things happen when a client message hits the chat core. First, `ChatCommandS
 - **Tab naming** (`renameTab`) — translate the typed toolbar action into the same `/name` path used by prompt commands, then call `callbacks.handleName` without dispatching a model prompt.
 - **File mentions** (`searchWorkspaceFiles`) — call `fileMentions.ensureIndexed`, then emit `workspaceFileSuggestions`.
 - **File history** (`undoFileChange`, `restoreCheckpoint`, `redoCheckpoint`) — await the corresponding `chat` method, call `callbacks.notifyFileHistory`, publish state.
-- **Tab lifecycle** (`createTab`, `closeTab`, `switchTab`) — return an intent.
+- **Tab lifecycle** (`createTab`, `forkChat`, `closeTab`, `switchTab`) — return an intent. `forkChat` carries an optional `entryId`: absent it copies the whole chat, present it copies the branch up to that session entry.
 
-The intent taxonomy in [chat-command-service.ts:26](../../../../src/core/chat/chat-command-service.ts#L26) is a discriminated union: `setCacheMode`, `setContextWindowMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`, `newSession`, `loadSession`, `createTab`, `closeTab`, `switchTab`, and the tool-toggle variants. `ChatHost._executeIntent` is the sole matching switch.
+The intent taxonomy in [chat-command-service.ts:26](../../../../src/core/chat/chat-command-service.ts#L26) is a discriminated union: `setCacheMode`, `setContextWindowMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`, `newSession`, `loadSession`, `createTab`, `forkSession`, `closeTab`, `switchTab`, and the tool-toggle variants. `ChatHost._executeIntent` is the sole matching switch.
 
 `ChatCommandTab` is a structural type constraint: the tab must satisfy `ChatServiceTab & FileHistoryTarget & session compliance`. That means the service can be reused for hosts with different concrete tab types, as long as they carry the fields the service reads.
 
@@ -39,7 +39,7 @@ The callback surface (`directPrompt`, `streaming`, `fileMentions`, `getFavorites
 - `ChatCommandIntent` — discriminated union [chat-command-service.ts:26](../../../../src/core/chat/chat-command-service.ts#L26)
   - `setCacheMode`, `setContextWindowMode`, `setModel`, `setThinkingLevel`, `toggleFavorite`
   - `newSession`, `loadSession`
-  - `createTab`, `closeTab`, `switchTab`
+  - `createTab`, `forkSession`, `closeTab`, `switchTab`
   - `setTodoEnabled`, `setSubagentsEnabled`, `setPlanModeEnabled`, `setFileUndoViewEnabled`, `setToolDisabled`, `setToolsBulk`
 
 **Methods:**

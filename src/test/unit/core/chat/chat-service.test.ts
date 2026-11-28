@@ -1411,17 +1411,23 @@ describe('portable ChatService session and file-history transactions', () => {
             },
             session: {
                 getMessages: vi.fn(() => { order.push('get-messages'); return messages; }),
-                setMessages: vi.fn(() => order.push('set-messages')),
+                rollbackHistoryToUserMessage: vi.fn(() => {
+                    order.push('rollback-history');
+                    return { previousLeafId: 'leaf-1' };
+                }),
+                redoHistoryToLeaf: vi.fn(() => order.push('redo-history')),
             },
         };
 
         await expect(service.restoreCheckpoint(tab, 0)).resolves.toEqual(['a']);
-        expect(order).toEqual(['restore-files', 'suspend-diffs', 'get-messages', 'set-messages']);
+        expect(order).toEqual(['restore-files', 'suspend-diffs', 'get-messages', 'rollback-history']);
         expect(tab.suspendedMessages).toEqual(messages);
+        expect(tab.suspendedLeafId).toBe('leaf-1');
 
         order.length = 0;
         await expect(service.redoCheckpoint(tab)).resolves.toEqual(['a']);
-        expect(order).toEqual(['redo-files', 'redo-diffs', 'get-messages', 'set-messages']);
+        expect(order).toEqual(['redo-files', 'redo-diffs', 'redo-history']);
+        expect(tab.session.redoHistoryToLeaf).toHaveBeenCalledWith('leaf-1');
         expect(tab.suspendedMessages).toEqual([]);
     });
 
@@ -1438,7 +1444,11 @@ describe('portable ChatService session and file-history transactions', () => {
                 suspendChangesAfter: vi.fn(),
                 redoChanges: vi.fn(),
             },
-            session: { getMessages: vi.fn(), setMessages: vi.fn() },
+            session: {
+                getMessages: vi.fn(),
+                rollbackHistoryToUserMessage: vi.fn(),
+                redoHistoryToLeaf: vi.fn(),
+            },
             suspendedMessages: [],
         };
 

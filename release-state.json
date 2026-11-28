@@ -1,5 +1,5 @@
 {
-  "lastPublishedVersion": "0.72.0",
-  "publishedAt": "2026-08-25",
+  "lastPublishedVersion": "0.73.0",
+  "publishedAt": "2026-11-12",
   "howToUpdate": "Run `npm run mark-released -- <version>` when the maintainer says that version was handed to users. Nothing else in the repository implies a handout: bumping, packaging and installing all happen for builds nobody else receives."
 }

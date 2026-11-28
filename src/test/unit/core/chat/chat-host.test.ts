@@ -15,6 +15,7 @@ function createTab(id: string): ChatHostTab {
             getTranscriptUserTurnCount: vi.fn(() => 0),
             newSession: vi.fn(async () => undefined),
             loadSession: vi.fn(async () => undefined),
+            setSessionName: vi.fn(),
             setModel: vi.fn(async () => undefined),
             setThinkingLevel: vi.fn(),
         },
@@ -168,6 +169,44 @@ describe('portable ChatHost', () => {
         expect(tabs.has(restoredId)).toBe(true);
         expect(order).toEqual([`bind:${restoredId}`, 'persist']);
         expect(effects.openTab).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens a forked session as a new active tab without disturbing the source tab', async () => {
+        const { host, tabs, factory, effects, commands, order } = createHarness();
+        const source = createTab('source');
+        (source.session as any).forkSession = vi.fn(async () => '/sessions/forked.jsonl');
+        host.register(source, { activate: true });
+        commands.dispatch.mockResolvedValueOnce({
+            intent: { type: 'forkSession', entryId: 'entry-7' },
+        });
+        order.length = 0;
+
+        const result = await host.dispatch({ type: 'forkChat', entryId: 'entry-7' } as any, 'source');
+
+        expect(result.ok).toBe(true);
+        expect((source.session as any).forkSession).toHaveBeenCalledWith('entry-7');
+        expect(factory).toHaveBeenLastCalledWith({
+            kind: 'sessionPath',
+            sessionPath: '/sessions/forked.jsonl',
+            name: 'source (copy)',
+        });
+        const forkedId = tabs.activeId;
+        expect(forkedId).not.toBe('source');
+        expect(tabs.has('source')).toBe(true);
+        // The copy carries the source's history, so it also carries its name.
+        // Without a distinct one the two editor tabs are indistinguishable, and
+        // the rename must reach the new session file to survive a reload.
+        const forked = tabs.get(forkedId)!;
+        expect(forked.name).toBe('source (copy)');
+        expect((forked.session as any).setSessionName).toHaveBeenCalledWith('source (copy)');
+        expect(order).toEqual([
+            `bind:${forkedId}`,
+            'persist',
+            'tabs',
+            `open:${forkedId}`,
+            `state:${forkedId}`,
+        ]);
+        expect(effects.openTab).toHaveBeenCalledWith(forkedId);
     });
 
     it('rolls back a created runtime when binding fails', async () => {

@@ -36,8 +36,8 @@ import {
 export type ChatHostSession = ChatServiceSession & ChatCommandSession & {
     newSession(): Promise<void>;
     loadSession(sessionPath: string): Promise<void>;
+    forkSession(entryId?: string): Promise<string>;
     getTranscriptUserTurnCount(): number;
-    setMessages(messages: any[]): void;
 };
 
 export type ChatHostTab = ApplicationTab & SessionProjectionResetTarget & FileHistoryTarget & {
@@ -184,17 +184,46 @@ export class ChatHost<TTab extends ChatHostTab> {
         return tab.id;
     }
 
-    async createTabFromSessionPath(sessionPath: string): Promise<string> {
-        const tab = await this._options.factory({ kind: 'sessionPath', sessionPath });
+    /**
+     * Register a tab for a session already on disk.
+     *
+     * By default the tab is only registered — the panel serializer and the
+     * launcher attach their own view afterwards. `reveal` additionally makes it
+     * the active tab and asks the host to open it, which is what a fork needs:
+     * the user asked for this conversation, so it has to come to the front.
+     */
+    async createTabFromSessionPath(
+        sessionPath: string,
+        options: { readonly reveal?: boolean; readonly name?: string } = {},
+    ): Promise<string> {
+        const previousActiveId = this.activeTabId;
+        const tab = await this._options.factory({
+            kind: 'sessionPath',
+            sessionPath,
+            ...(options.name ? { name: options.name } : {}),
+        });
         try {
-            this.refreshTabName(tab);
-            this.application.register(tab);
+            if (options.name) {
+                // Write the name into the new session file too, otherwise
+                // `refreshTabName` restores the inherited one on the next reload.
+                tab.session.setSessionName(options.name);
+                tab.name = options.name;
+            } else {
+                this.refreshTabName(tab);
+            }
+            this.application.register(tab, { activate: options.reveal === true });
             this._options.effects.bindTab(tab);
         } catch (error) {
             await this._disposeFailedTab(tab);
+            if (options.reveal && previousActiveId) this.application.activate(previousActiveId);
             throw error;
         }
         this._options.effects.persistTabs();
+        if (options.reveal) {
+            this._options.effects.tabsChanged();
+            this._options.effects.openTab(tab.id);
+            this._options.effects.publishState(tab.id);
+        }
         return tab.id;
     }
 
@@ -588,6 +617,25 @@ export class ChatHost<TTab extends ChatHostTab> {
         this._options.effects.tabsChanged();
     }
 
+    /**
+     * A name for a fork that is distinguishable from the chat it came from.
+     *
+     * The copy inherits the source's history and therefore its stored name, so
+     * without this the editor shows two identically labelled tabs. Repeated
+     * forks number upwards rather than stacking `(copy) (copy)`.
+     */
+    private _forkTabName(sourceName: string): string {
+        const base = sourceName.trim() || 'Chat';
+        const taken = new Set([...this.tabs.values()].map((candidate) => candidate.name));
+        const first = `${base} (copy)`;
+        if (!taken.has(first)) return first;
+        for (let suffix = 2; suffix <= taken.size + 2; suffix++) {
+            const candidate = `${base} (copy ${suffix})`;
+            if (!taken.has(candidate)) return candidate;
+        }
+        return first;
+    }
+
     private async _executeIntent(tab: TTab, intent: ChatCommandIntent): Promise<void> {
         switch (intent.type) {
             case 'setCacheMode':
@@ -698,6 +746,17 @@ export class ChatHost<TTab extends ChatHostTab> {
             case 'createTab':
                 await this.createTab();
                 return;
+            case 'forkSession': {
+                // The fork is written straight to disk from the source session,
+                // so the tab that owns it is never replaced and can keep
+                // streaming while the copy opens beside it.
+                const sessionPath = await tab.session.forkSession(intent.entryId);
+                await this.createTabFromSessionPath(sessionPath, {
+                    reveal: true,
+                    name: this._forkTabName(tab.name),
+                });
+                return;
+            }
             case 'closeTab':
                 await this.closeTab(intent.tabId);
                 return;

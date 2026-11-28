@@ -29,6 +29,13 @@ Integration:
 
 - [`DiffManager._onToolStart` [diff-manager.ts:97](../../../../src/core/files/diff-manager.ts#L97)] calls `checkpoint.recordFileState(...)` after capturing pre-tool content. This establishes the rollback baseline for the current turn.
 - [`ChatService`] exposes `startTurn(turnIndex)` and `discardSuspended()` through `FileHistoryTarget` [chat-service.ts:35](../../../../src/core/chat/chat-service.ts#L35). The chat controller calls these from the tab history UI.
+- A rollback has a second half that this manager does not own: the conversation itself. `ChatService.restoreCheckpoint` calls `rollbackHistoryToUserMessage(messageIndex)` on the session, and `redoCheckpoint` calls `redoHistoryToLeaf(leafId)`. Both live in [src/pi/session-history.ts](../../../../src/pi/session-history.ts) and move the Pi `SessionManager` branch leaf. The sliced message tail kept in `tab.suspendedMessages` is a display artifact only — what actually leaves the model's context is the leaf move.
+
+Conversation history and the canonical branch:
+
+Rolling files back is pointless if the agent still answers from the turns that were undone, so the two halves have to move together. Until SDK 0.87 the chat truncated history by assigning `session.state.messages`. SDK 0.87 made `SessionManager` canonical for the provider context, which turned that assignment into a write to a derived view: the model kept seeing the rolled-back turns, and the next `refreshContext()` discarded the edit outright.
+
+`SessionManager.branch(entryId)` is the supported equivalent. It moves the leaf pointer only — no entry is rewritten or deleted — so the abandoned turns stay in the session file and redo is the same call with the leaf that was active before the rollback. `rollbackBranchToUserMessage` resolves the target through `AgentSession.getUserMessagesForForking()`, branches from that entry's parent, and calls `refreshContext()`; a first user message has no parent, so it uses `resetLeaf()` instead.
 
 ## Keywords
 
@@ -47,13 +54,20 @@ Integration:
 - `clearAll()` — [checkpoint-manager.ts:156](../../../../src/core/files/checkpoint-manager.ts#L156)
 - `rollbackPoint` getter — [checkpoint-manager.ts:24](../../../../src/core/files/checkpoint-manager.ts#L24)
 
+**Methods — conversation history:**
+- `rollbackBranchToUserMessage(session, userMessageIndex)` — [session-history.ts](../../../../src/pi/session-history.ts)
+- `redoBranchToLeaf(session, leafId)` — [session-history.ts](../../../../src/pi/session-history.ts)
+- `PiSessionManager.rollbackHistoryToUserMessage(index)` / `redoHistoryToLeaf(leafId)` — [session.ts](../../../../src/pi/session.ts)
+
 **Attributes / markers:**
 - Content sentinel: `null` in `filesBefore` means "file did not exist"; on restore, the file is deleted rather than restored.
 - Ordering: entries applied in ascending `turnIndex` order during redo — matters for cases where two turns touch the same file.
 - Rollback disables redo *only* on a subsequent mutating turn: view-only actions do not clear `_suspended`.
+- `suspendedLeafId` on the tab is the branch leaf the rollback left behind; `undefined` means nothing is rolled back and redo has no target.
 
 **Namespaces:**
 - [src/core/files/checkpoint-manager.ts](../../../../src/core/files/checkpoint-manager.ts)
+- [src/pi/session-history.ts](../../../../src/pi/session-history.ts)
 - [src/providers/checkpoint.ts](../../../../src/providers/checkpoint.ts) — compat re-export
 
 ## Lifecycle edges
@@ -62,6 +76,7 @@ Integration:
 - [file-change-tracking](../file-change-tracking/file-change-tracking.md) — `recordFileState` is called from `DiffManager._onToolStart`; `DiffManager.suspendChangesAfter/redoChanges` mirror this state machine on the diff side.
 - [Part III § platform-ports](../../03-portable-chat-core/platform-ports/platform-ports.md) — `FileStatePort` for reads / writes.
 - [Part III § chat-host-and-service](../../03-portable-chat-core/chat-host-and-service/chat-host-and-service.md) — the `FileHistoryTarget` interface routes user-initiated restore / redo.
+- [Part V § session-lifecycle](../../05-pi-sdk-integration/session-lifecycle/session-lifecycle.md) — `PiSessionManager` owns the `AgentSession` whose `SessionManager` branch leaf the history half of a rollback moves.
 
 **Used by:**
 - [file-change-tracking](../file-change-tracking/file-change-tracking.md) — `CheckpointManager.recordFileState` is called from `_onToolStart` before diff capture.
@@ -74,4 +89,6 @@ Integration:
 - **Pattern — `recordFileState` is idempotent per file per turn.** The first edit to a file within a turn is captured; subsequent edits are ignored, because the turn's baseline is the pre-first-edit state.
 - **Pitfall — no cross-turn deduplication.** If turn 3 edits `foo.ts` and turn 5 also edits `foo.ts`, both `_checkpoints[3].filesBefore` and `_checkpoints[5].filesBefore` hold that file's content. Restoring to turn 4 writes `_checkpoints[5].filesBefore` (which is what `foo.ts` looked like at the end of turn 3+beginning of turn 5).
 - **Pitfall — checkpoints do not survive a `Reload Window`.** Undo affordances vanish; the user gets the current disk state. This is intentional: persisting checkpoints reliably is a bigger design problem.
+- **Pitfall — assigning `session.state.messages` looks like it truncates history and does not.** Since SDK 0.87 that property is a view derived from the canonical `SessionManager` projection. The assignment survives until the next `refreshContext()` and never reaches the provider, so a rollback built on it fails silently: tests pass, the panel looks right, and the model answers from turns the user already rewound. Move the branch leaf instead.
+- **Pattern — redo moves the leaf, it does not re-append messages.** `branch()` leaves every entry in the session file, so restoring the pre-rollback leaf is enough. Re-appending the suspended copies as well would duplicate every rolled-back turn.
 - **Pattern — the compat re-export at [src/providers/checkpoint.ts](../../../../src/providers/checkpoint.ts) exists for historical callers.** New code should import directly from the core module.

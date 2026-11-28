@@ -189,9 +189,15 @@ export interface FileHistoryTarget {
     readonly isStreamingLocal: boolean;
     readonly isCompacting: boolean;
     suspendedMessages: any[];
+    /**
+     * Branch leaf the session sat on before the active rollback, so a redo can
+     * put it back. `undefined` means nothing is rolled back.
+     */
+    suspendedLeafId?: string | null;
     readonly session: {
         getMessages(): any[];
-        setMessages(messages: any[]): void;
+        rollbackHistoryToUserMessage(userMessageIndex: number): { previousLeafId: string | null } | undefined;
+        redoHistoryToLeaf(leafId: string | null): void;
     };
     readonly diffManager: {
         undoFileChange(filePath: string, toolCallId: string): Promise<void>;
@@ -748,9 +754,13 @@ export class ChatService {
         tab.diffManager.suspendChangesAfter(messageIndex);
         const messages = tab.session.getMessages();
         const cutoff = findMessageCutoff(messages, messageIndex);
-        if (cutoff >= 0 && cutoff < messages.length) {
+        // The branch move is what actually takes the turns out of the model's
+        // context; the sliced tail is kept only so the panel can still render
+        // the rolled-back turns as a restorable preview.
+        const rollback = tab.session.rollbackHistoryToUserMessage(messageIndex);
+        if (rollback && cutoff >= 0 && cutoff < messages.length) {
             tab.suspendedMessages = messages.slice(cutoff);
-            tab.session.setMessages(messages.slice(0, cutoff));
+            tab.suspendedLeafId = rollback.previousLeafId;
         }
         return restored;
     }
@@ -760,9 +770,13 @@ export class ChatService {
         const redone = await tab.checkpointManager.redoCheckpoint();
         tab.diffManager.redoChanges();
         if (tab.suspendedMessages.length > 0) {
-            const messages = tab.session.getMessages();
-            tab.session.setMessages([...messages, ...tab.suspendedMessages]);
+            // Entries were never deleted, so moving the leaf back is enough —
+            // re-appending the preview copies would duplicate every turn.
+            if (tab.suspendedLeafId !== undefined) {
+                tab.session.redoHistoryToLeaf(tab.suspendedLeafId);
+            }
             tab.suspendedMessages = [];
+            tab.suspendedLeafId = undefined;
         }
         return redone;
     }
@@ -814,6 +828,9 @@ export class ChatService {
             tab.checkpointManager.discardSuspended();
             tab.diffManager.discardSuspended();
             tab.suspendedMessages = [];
+            // The new prompt branches off the rollback point, so the abandoned
+            // leaf stops being reachable and redo must not offer it.
+            tab.suspendedLeafId = undefined;
         }
         tab.turnCounter++;
         const turnIndex = tab.turnCounter;
@@ -963,6 +980,9 @@ export class ChatService {
             tab.checkpointManager.discardSuspended();
             tab.diffManager.discardSuspended();
             tab.suspendedMessages = [];
+            // The new prompt branches off the rollback point, so the abandoned
+            // leaf stops being reachable and redo must not offer it.
+            tab.suspendedLeafId = undefined;
         }
         tab.turnCounter++;
         const turnIndex = tab.turnCounter;

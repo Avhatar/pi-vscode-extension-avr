@@ -318,6 +318,8 @@ export type AgentClientMessage =
     | { type: 'restoreCheckpoint'; messageIndex: number }
     | { type: 'redoCheckpoint' }
     | { type: 'createTab' }
+    /** Copy this chat into a new tab. Without `entryId` the whole chat is copied. */
+    | { type: 'forkChat'; entryId?: string }
     | { type: 'closeTab'; tabId: string }
     | { type: 'switchTab'; tabId: string }
     | { type: 'getSkills' }

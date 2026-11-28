@@ -2,6 +2,14 @@ import * as assert from 'assert';
 import * as vscode from 'vscode';
 
 suite('Extension', () => {
+    suiteSetup(async () => {
+        const ext = vscode.extensions.getExtension('Avhatar.pi-code')
+            ?? vscode.extensions.getExtension('avhatar.pi-code');
+        assert.ok(ext, 'Extension should be installed');
+        // Host startup activation may still be pending when Mocha starts.
+        await ext.activate();
+    });
+
     test('extension is present', () => {
         const ext = vscode.extensions.getExtension('Avhatar.pi-code')
             ?? vscode.extensions.getExtension('avhatar.pi-code');

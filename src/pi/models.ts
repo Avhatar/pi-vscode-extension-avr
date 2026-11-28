@@ -2,7 +2,6 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ModelInfo } from '../shared/protocol';
 import { getInitializedModelRuntime, hasRuntimeSecretOverride } from './auth';
 import { registerQwenCnProvider, registerQwenProvider } from './providers/qwen';
-import { DEEPSEEK_FLASH_MODEL_ID, registerDeepSeekFlashModel } from './providers/deepseek';
 import { refreshModelMetadata, type ModelMetadataLog } from './model-metadata';
 
 let registeredProviders = new WeakMap<ModelRuntime, Set<string>>();
@@ -12,23 +11,8 @@ export async function prepareModelRuntime(
     log?: ModelMetadataLog,
 ): Promise<ModelRuntime> {
     await syncCustomProviders(runtime);
-    syncDeepSeekFlashModel(runtime, log);
     await refreshModelMetadata(runtime, log);
     return runtime;
-}
-
-/**
- * Temporary catalog shim; see `registerDeepSeekFlashModel`. A failure here must
- * not cost the user their whole model list, so it is reported and swallowed.
- */
-function syncDeepSeekFlashModel(runtime: ModelRuntime, log?: ModelMetadataLog): void {
-    try {
-        if (registerDeepSeekFlashModel(runtime)) {
-            log?.(`DeepSeek V4.1 Flash added until the Pi SDK catalog ships it: ${DEEPSEEK_FLASH_MODEL_ID}`);
-        }
-    } catch (err) {
-        console.error('[pi-code] Failed to register the DeepSeek V4.1 Flash model:', err);
-    }
 }
 
 // Pi Code keeps its DashScope providers conditional because their model list

@@ -225,9 +225,11 @@ describe('ChatController queued messages', () => {
             at: at + 1000,
         });
 
+        // 2026-09-13 is a Sunday, so the turn is booked off-peak: the catalog
+        // quotes DeepSeek's peak rate and off-peak is half of it.
         expect(controller._recordDeepSeekCost).toHaveBeenCalledWith(
             tab,
-            0.25,
+            0.125,
             undefined,
             expect.any(Number),
             'subagent',

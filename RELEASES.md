@@ -24,6 +24,39 @@ separate entries. Contributors can find the full per-build history in
 
 ---
 
+## 0.74.0 — 2026-10-24
+
+*Everything new since 0.73.0.*
+
+### Added
+
+- **Claude Opus 5.5 and Haiku 5.5, GPT-6 Sol, GPT-6 Luna and GPT-6.1 Sol, and Grok 4.7** are available through their providers, with Grok 4.7 the new default for xAI.
+- **Clone a chat, or branch it at any message.** The clone button in the chat toolbar and `Pi Code: Clone Chat` in a chat tab's right-click menu open a copy of the whole conversation in a new tab. Right-clicking a message offers `Branch from here`, which opens a new chat holding that message and everything before it. The original is untouched in both cases and can keep streaming, and the copy is named after it so the two tabs stay apart. Branching where it would separate a tool call from its result is refused with an explanation rather than producing a chat the provider rejects.
+- **How long the prompt cache will live.** The cache selector shows a live, colour-coded estimate for Anthropic and Bedrock Claude caches and for direct OpenAI fixed-retention caches. Its tooltip explains the last reported cache activity, a cold cache, and why other providers cannot show a countdown.
+- **Choose how much context you pay for.** GPT-5.x and GPT-6 allow a far larger context window than their cheapest one, and everything past the smaller window is billed at the more expensive long-context rate. Chats now start on the cheaper window and compact before crossing that line. Click the context chip in the footer to raise the limit to the model's full ceiling, or to come back down — the menu names both token counts and warns when coming back down will compact the conversation first. The choice applies to every chat and is remembered. Models whose larger window costs no more, such as Astra through Codex, keep their full ceiling and offer no such choice.
+
+### Changed
+
+- **Pi Code now runs on Pi SDK 1.4.0.** In addition to the new models, the upgrade adds per-key OpenRouter model lists, prompt-cache warming, and per-model compaction budgets.
+- **DeepSeek V4.1 Flash now comes from Pi's model catalog.** Its image support, 1M-token context window and provider behaviour are unchanged, while the retired V4 Flash alias entries are no longer shown.
+- **MCP is substantially more capable.** MCP tools are now reachable from `codemode` scripts and tool search instead of being invisible to them, every MCP call is offered for approval on its own, and a tool a server marks destructive can be gated behind approval while read-only ones run freely. A workflow you repeat can be saved as a named script tool that a subagent can be restricted to. Servers added with `pi mcp add` and servers registered by other Pi extensions are picked up, and an HTTP server can reuse a provider token you already signed in with.
+- **Pi's built-in MCP is switched off once, in your global Pi settings,** so it stops running beside the bundled adapter that replaces it. Turning it back on under Built-in extensions in `pi config` sticks.
+- **Web search and page fetching reach much further.** Search can be pointed at Linkup, DeepSeek, Ceramic, Perplexity, Jina, Serper, SerpApi, Mistral and others, or routed through a gateway. Page fetches accept a custom user agent and an optional same-origin redirect policy, and PDFs can be handed to a document parser you run yourself.
+- **Chats show what the model is doing while you wait.** The chat names the model a response is waiting on, how long it has been waiting, and when a provider request is being retried. Subagent rows show the same.
+- **Codex and Azure OpenAI cache controls** now identify expiry as provider-managed instead of offering a 24-hour retention window that Pi Code cannot select there.
+
+### Fixed
+
+- **Rolling a chat back to a checkpoint again removes the undone turns from what the model sees.** They had stopped being removed in practice, so the agent could still answer from a conversation the chat had already rewound. Redoing a rollback restores those turns without duplicating them.
+- **A parent agent no longer finishes while its background subagents are still working.** Pi Code holds the orchestration open, delivers every child outcome in one review turn, and cancels the children it owns when you stop the parent. A subagent that repeats the same tool sequence three turns running is prompted to change approach or return what it has, while provider waits, retries and permission prompts are left alone.
+- **Long sessions stay responsive.** Hidden chat tabs no longer load their whole transcript in the background, which could consume gigabytes of webview memory and leave Pi Code tabs blank or slow to reopen.
+- **Automatic provider retries no longer make a busy chat look idle** or flash an intermediate failure as the final one. A stopped request with no response now says it was stopped, and an exhausted child-provider failure surfaces its real error instead of triggering another completion request.
+- **Successful compaction no longer shows a false warning** that the previous turn was interrupted by an extension-host restart.
+- **The thinking-level picker shows only levels the selected model supports,** so choosing Extra High on DeepSeek V4.1 Flash no longer jumps to Max.
+- **DeepSeek spend estimates remain accurate after the catalog upgrade.** The catalog now quotes peak rates, so Pi Code applies the published half-price discount outside 01:00–04:00 and 06:00–10:00 UTC on weekdays instead of overstating off-peak turns.
+
+---
+
 ## 0.73.0 — 2026-09-14
 
 *Everything new since 0.72.0.*
@@ -33,7 +66,6 @@ separate entries. Contributors can find the full per-build history in
 - **GPT-6 Astra** is available in the model picker with either an OpenAI API key or a ChatGPT subscription through Codex.
 - **DeepSeek V4.1 Flash** is available in the model picker with image input and tools.
 - **A warning before long context costs more.** The context chip turns yellow above the selected model's higher-price threshold. Its tooltip names that threshold and suggests compacting the conversation to reduce context. It follows the model's price table rather than a fixed token count.
-- **Choose how much context you pay for.** GPT-5.x and GPT-6 allow a far larger context window than their cheapest one, and everything past the smaller window is billed at the more expensive long-context rate. Chats now start on the cheaper window and compact before crossing that line. Click the context chip in the footer to raise the limit to the model's full ceiling, or to come back down — the menu names both token counts and warns when coming back down will compact the conversation first. The choice applies to every chat and is remembered. Models whose larger window costs no more, such as Astra through Codex, keep their full ceiling and offer no such choice.
 
 ### Changed
 
@@ -45,7 +77,7 @@ separate entries. Contributors can find the full per-build history in
 
 - **Messages sent during compaction are no longer lost.** They queue until the session is free, including during the short wrap-up after a response ends. The input explains when the agent is compacting; `Ctrl+Enter` queues then instead of trying to steer a response that is not running.
 - **Retired DeepSeek aliases now match V4.1 Flash.** V4 Flash and V4 Flash Vision Exp accept image attachments and use corrected pricing while DeepSeek routes those names to V4.1 Flash.
-- **OpenAI and Codex context windows are accurate.** Codex reads the allowance your own account reports for Astra and other large-context models, and the direct OpenAI API knows the full 1,050,000-token window for GPT-5.4, GPT-5.5, and Astra instead of the published 272,000. Which of a model's two windows a chat runs at is yours to pick — see *Choose how much context you pay for* above.
+- **OpenAI and Codex context windows are accurate.** Codex uses the maximum allowance returned by your account for Astra and other large-context models. The direct OpenAI API reports the full 1,050,000-token window for GPT-5.4, GPT-5.5, and Astra instead of 272,000.
 - **Astra on Codex no longer shows an inapplicable long-context surcharge.** Its cost table and context warning respect the Codex exemption above 272,000 tokens; the direct OpenAI API still uses its long-context tier.
 - **DeepSeek spend estimates account for peak hours and current V4 Pro prices.** Last-turn and daily figures include double rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. The rate is chosen at turn start, so turns spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session figure remains the SDK's base-rate total.
 - **DeepSeek child agents and context compactions are no longer omitted from the daily estimate.** Resumed, failed, and cancelled child runs contribute only the cost of that invocation, without replaying their earlier transcript cost.

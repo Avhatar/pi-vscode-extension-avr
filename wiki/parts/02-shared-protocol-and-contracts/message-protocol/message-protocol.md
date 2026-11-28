@@ -8,7 +8,7 @@ There is one union of client messages and one union of server messages, and they
 
 [src/shared/protocol.ts](../../../../src/shared/protocol.ts) is a barrel. It re-exports the three transport-partitioned message unions and adds the surfaces that don't cleanly belong to any single transport (settings, launcher, RawMode):
 
-- `AgentClientMessage` / `AgentServerMessage` — agent-domain messages. Live in [src/shared/agent-protocol.ts](../../../../src/shared/agent-protocol.ts). Prompts, model choice, session lifecycle, tab naming, tool toggles, checkpoint / undo, file mentions, queue edits.
+- `AgentClientMessage` / `AgentServerMessage` — agent-domain messages. Live in [src/shared/agent-protocol.ts](../../../../src/shared/agent-protocol.ts). Prompts, model choice, session lifecycle, tab naming and forking, tool toggles, checkpoint / undo, file mentions, queue edits.
 - `PlatformClientMessage` / `PlatformServerMessage` — host-capability requests. Live in [src/shared/platform-protocol.ts](../../../../src/shared/platform-protocol.ts). Two members total: `openFile`, `confirmAction`. `PlatformServerMessage` is `never`.
 - `VsCodeClientMessage` / `VsCodeServerMessage` — VS Code-specific UI operations. Live in [src/shared/vscode-protocol.ts](../../../../src/shared/vscode-protocol.ts). `openDiff`, `openSettings`, `openKeybindings`, `openChangelog`, `openRawView`, and a single `{ type: 'ready' }` server-side lifecycle marker.
 

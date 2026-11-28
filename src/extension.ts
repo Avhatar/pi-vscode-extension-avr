@@ -275,6 +275,23 @@ export async function activate(context: vscode.ExtensionContext) {
                 await controller.createTab();
             }),
 
+            vscode.commands.registerCommand('pi-code.cloneChat', async () => {
+                // Reached from the editor-tab context menu and the command
+                // palette. VS Code resolves `activeWebviewPanelId` against the
+                // focused panel, so this always clones the chat in view.
+                const tabId = controller.activeTabId;
+                if (!tabId) {
+                    void vscode.window.showInformationMessage(
+                        'Open a Pi Code chat first — cloning copies one conversation.',
+                    );
+                    return;
+                }
+                const result = await controller.handleMessage({ type: 'forkChat' }, tabId);
+                if (!result.ok) {
+                    void vscode.window.showWarningMessage(`Pi Code: ${result.message}`);
+                }
+            }),
+
             vscode.commands.registerCommand('pi-code.showSessions', () => {
                 // Surface the launcher (which already lists session history).
                 vscode.commands.executeCommand('pi-code.chat.focus');

@@ -43,12 +43,15 @@ node_modules/@mixmark-io/domino/test/**
 
 # Cross-platform esbuild binaries, ~250 MB uncompressed. Pi 0.85 added
 # `@earendil-works/chord`, which depends on `esbuild`; because Pi's shrinkwrap
-# enumerates all 26 of esbuild's optional platform packages, npm installs every
-# one of them instead of just the host's. A user can run exactly one, and none
-# of them is reachable here: `chord` is referenced only from Pi's own
-# `dist/bundle/` CLI chunks, while the extension host imports the package root
-# (`dist/index.js`), whose graph never touches it. Keeping them more than
-# doubled the VSIX (87 MB → 204 MB).
+# enumerated all 26 of esbuild's optional platform packages, npm installed every
+# one of them instead of just the host's, which more than doubled the VSIX
+# (87 MB → 204 MB).
+#
+# Pi SDK 1.2 dropped the `chord` dependency and 1.0.1 stopped publishing the
+# shrinkwrap, so `esbuild` is no longer in the production graph at all and
+# `npm prune --omit=dev` now removes the whole tree by itself. The rule is kept
+# deliberately: it costs nothing and it re-arms automatically if any future
+# production dependency pulls esbuild back in.
 #
 # The `esbuild` JS package itself is deliberately left in, so a code path that
 # merely resolves it still finds a module. Narrow glob: this does not filter

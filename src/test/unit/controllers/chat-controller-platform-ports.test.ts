@@ -155,7 +155,11 @@ describe('ChatController platform ports', () => {
             },
             session: {
                 getMessages: vi.fn(() => { order.push('get-messages'); return messages; }),
-                setMessages: vi.fn(() => order.push('set-messages')),
+                rollbackHistoryToUserMessage: vi.fn(() => {
+                    order.push('rollback-history');
+                    return { previousLeafId: 'leaf-1' };
+                }),
+                redoHistoryToLeaf: vi.fn(() => order.push('redo-history')),
             },
             suspendedMessages: [],
         };
@@ -170,7 +174,7 @@ describe('ChatController platform ports', () => {
             'restore-files',
             'suspend-diffs',
             'get-messages',
-            'set-messages',
+            'rollback-history',
             'state-sync',
         ]);
         expect(tab.suspendedMessages).toEqual(messages);
@@ -180,8 +184,7 @@ describe('ChatController platform ports', () => {
         expect(order).toEqual([
             'redo-files',
             'redo-diffs',
-            'get-messages',
-            'set-messages',
+            'redo-history',
             'state-sync',
         ]);
         expect(tab.suspendedMessages).toEqual([]);
@@ -203,7 +206,8 @@ describe('ChatController platform ports', () => {
             },
             session: {
                 getMessages: vi.fn(() => []),
-                setMessages: vi.fn(),
+                rollbackHistoryToUserMessage: vi.fn(),
+                redoHistoryToLeaf: vi.fn(),
             },
             suspendedMessages: [],
         };

@@ -24,11 +24,15 @@ export const BUNDLED_PI_PACKAGES: readonly string[] = [
  */
 /**
  * Skills bundled inside third-party Pi packages that the project hides from
- * agents. pi-web-access ships a `librarian` research skill alongside its web
- * tools; the tools are a core feature, the skill is not requested by this
- * project, so it is excluded at the resource-loader boundary via
+ * agents, excluded at the resource-loader boundary via
  * `DefaultResourceLoader.skillsOverride` while the package's extension tools
  * keep loading.
+ *
+ * `librarian` is the reason this exists: pi-web-access shipped a research skill
+ * alongside its web tools, and the tools are a core feature while the skill was
+ * never requested here. pi-web-access 0.14 dropped it, so the entry currently
+ * matches nothing. It is kept because the package could reintroduce a skill and
+ * because the filter is the hook any future bundled package would use.
  *
  * Exclusions apply only to skills physically located inside one of the
  * bundled package directories — a same-named skill in `.agents/skills` or

@@ -47,6 +47,7 @@ Activation is a single-shot integration function, not a controller. Its job is t
 - `pi-code.createTab` — same as `newChat`, kept for API stability [src/extension.ts:192](../../../../src/extension.ts#L192)
 - `pi-code.showSessions` — focuses the launcher [src/extension.ts:196](../../../../src/extension.ts#L196)
 - `pi-code.openRawView` — spawns / reveals RawMode for the current session [src/extension.ts:201](../../../../src/extension.ts#L201)
+- `pi-code.cloneChat` — clones the focused chat into a new tab via `controller.handleMessage({ type: 'forkChat' })` [src/extension.ts](../../../../src/extension.ts). The only command with a [package.json contributes.menus](../../../../package.json) entry: it appears in a chat tab's `editor/title/context` menu, gated on `activeWebviewPanelId == 'pi-code.chatPanel'`. That key resolves against the *focused* webview panel, so the command always clones the chat in view rather than the tab that was right-clicked.
 
 **Methods — provider / serializer registrations:**
 - `vscode.window.registerWebviewViewProvider('pi-code.chat', launcher)` — [src/extension.ts:136](../../../../src/extension.ts#L136)

@@ -724,6 +724,19 @@ let skeletonBuilt = false;
  * buttons. The sidebar variant uses VS Code's `view/title` menu instead, so
  * this only runs for editor panels.
  */
+/**
+ * Two diverging paths from a shared trunk — the shape every harness uses for
+ * forking a conversation. Inline rather than a PNG so it inherits the toolbar's
+ * text color in both themes.
+ */
+const CLONE_ICON_SVG = '<svg class="panel-toolbar-icon-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">'
+    + '<path d="M5 2v6c0 1.7 1.3 3 3 3h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+    + '<path d="M5 8V2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+    + '<circle cx="5" cy="13" r="1.9" stroke="currentColor" stroke-width="1.6"/>'
+    + '<circle cx="5" cy="3" r="1.9" stroke="currentColor" stroke-width="1.6"/>'
+    + '<circle cx="12" cy="11" r="1.9" stroke="currentColor" stroke-width="1.6"/>'
+    + '</svg>';
+
 function buildPanelToolbar(): HTMLElement {
     const wrap = el('div', 'panel-toolbar-inner');
 
@@ -742,6 +755,15 @@ function buildPanelToolbar(): HTMLElement {
         vscode.postMessage({ type: 'getSessions' });
     });
     wrap.appendChild(historyBtn);
+
+    const cloneBtn = el('button', 'panel-toolbar-btn');
+    cloneBtn.id = 'panel-toolbar-clone';
+    cloneBtn.title = 'Clone this chat — open a copy of the whole conversation in a new tab';
+    cloneBtn.innerHTML = CLONE_ICON_SVG;
+    cloneBtn.addEventListener('click', () => {
+        vscode.postMessage({ type: 'forkChat' });
+    });
+    wrap.appendChild(cloneBtn);
 
     const renameBtn = el('button', 'panel-toolbar-btn');
     renameBtn.id = 'panel-toolbar-rename';
@@ -912,6 +934,7 @@ function render(): void {
     // Bind stable event listeners (these elements persist for the lifetime of the skeleton)
     bindStableEvents();
     bindScrollListener();
+    bindMessageContextMenu();
     scrollBtn.addEventListener('click', () => {
         userHasScrolled = false;
         pendingPinnedScrollTop = null;
@@ -1036,6 +1059,13 @@ function updateMessages(): void {
                 role === 'user' && displayIndex === lastUserMessageDisplayIndex,
             );
             assignMessageFoldoutKeys(msgEl, sourceIndex);
+            // The SDK entry id travels with every transcript message
+            // (transcript-state.ts stamps it). Branching needs it on the DOM
+            // node so a right-click can name the point to fork at. Streaming
+            // messages have no entry yet and stay unmarked.
+            if (typeof msg._sessionEntryId === 'string') {
+                msgEl.dataset.entryId = msg._sessionEntryId;
+            }
             if (dimming) {
                 msgEl.classList.add('dimmed');
             }
@@ -5995,6 +6025,83 @@ function updateScrollButton(): void {
     } else {
         btn.classList.remove('visible');
     }
+}
+
+// ── Message context menu ──
+//
+// Right-clicking a transcript message offers to branch the conversation from
+// that point. The menu is built on demand rather than kept in the skeleton so
+// it cannot go stale when `render()` rebuilds the message list.
+
+let messageContextMenuEl: HTMLElement | null = null;
+let messageContextMenuGlobalsBound = false;
+
+function closeMessageContextMenu(): void {
+    messageContextMenuEl?.remove();
+    messageContextMenuEl = null;
+}
+
+function openMessageContextMenu(entryId: string, clientX: number, clientY: number): void {
+    closeMessageContextMenu();
+
+    const menu = el('div', 'context-menu');
+    menu.setAttribute('role', 'menu');
+
+    const branchItem = el('button', 'context-menu-item');
+    (branchItem as HTMLButtonElement).type = 'button';
+    branchItem.setAttribute('role', 'menuitem');
+    branchItem.textContent = 'Branch from here';
+    branchItem.title = 'Open a new chat holding this message and everything before it';
+    branchItem.addEventListener('click', () => {
+        closeMessageContextMenu();
+        vscode.postMessage({ type: 'forkChat', entryId });
+    });
+    menu.appendChild(branchItem);
+
+    document.body.appendChild(menu);
+    messageContextMenuEl = menu;
+
+    // Measure after insertion so a menu opened near an edge folds back inside
+    // the panel instead of being clipped by it.
+    const rect = menu.getBoundingClientRect();
+    const left = Math.min(clientX, window.innerWidth - rect.width - 4);
+    const top = Math.min(clientY, window.innerHeight - rect.height - 4);
+    menu.style.left = `${Math.max(4, left)}px`;
+    menu.style.top = `${Math.max(4, top)}px`;
+    branchItem.focus();
+}
+
+function bindMessageContextMenu(): void {
+    const messages = document.getElementById('messages');
+    if (!messages) return;
+
+    messages.addEventListener('contextmenu', (event) => {
+        const target = event.target as HTMLElement | null;
+        const host = target?.closest('[data-entry-id]') as HTMLElement | null;
+        const entryId = host?.dataset.entryId;
+        if (!entryId) return;
+        // A live selection means the user is after copy, not branching — leave
+        // them the webview's own menu.
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed) return;
+        event.preventDefault();
+        openMessageContextMenu(entryId, event.clientX, event.clientY);
+    });
+
+    messages.addEventListener('scroll', closeMessageContextMenu, { passive: true });
+
+    if (messageContextMenuGlobalsBound) return;
+    messageContextMenuGlobalsBound = true;
+    document.addEventListener('click', (event) => {
+        if (!messageContextMenuEl) return;
+        if (messageContextMenuEl.contains(event.target as Node)) return;
+        closeMessageContextMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeMessageContextMenu();
+    });
+    window.addEventListener('blur', closeMessageContextMenu);
+    window.addEventListener('resize', closeMessageContextMenu);
 }
 
 function bindScrollListener(): void {

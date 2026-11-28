@@ -22,7 +22,7 @@ const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
 const CODEX_MODELS_CLIENT_VERSION = '0.153.0';
 const GPT_54_MODEL_IDS = ['gpt-5.4', 'gpt-5.5'] as const;
 const GPT_56_MODEL_IDS = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'] as const;
-const GPT_6_MODEL_IDS = ['gpt-6-astra'] as const;
+const GPT_6_MODEL_IDS = ['gpt-6-astra', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol'] as const;
 
 export type ModelMetadataLog = (message: string) => void;
 

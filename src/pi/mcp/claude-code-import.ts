@@ -17,7 +17,16 @@ export interface ClaudeCodeMcpImportSyncResult {
     claudeImportPresent: boolean;
 }
 
-/** Resolve the same Pi agent directory used by pi-mcp-adapter. */
+/**
+ * Resolve Pi's own global MCP config, `<agent dir>/mcp.json`.
+ *
+ * This was pi-mcp-adapter's own config file until its 3.0.0 renamed the
+ * adapter's layer to `mcp-adapter.json` and handed `mcp.json` back to Pi's
+ * built-in MCP. The import still lands here because adapter 5.0.0 reads Pi's
+ * `mcp.json` as one of its config sources, so servers written here are picked
+ * up either way — by the adapter when it is loaded, and by Pi's built-in MCP
+ * when it is not.
+ */
 export function getPiMcpConfigPath(
     env: NodeJS.ProcessEnv = process.env,
     homeDirectory: string = os.homedir(),

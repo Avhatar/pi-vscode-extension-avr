@@ -5,7 +5,10 @@ const path = require('path');
 const { createRequire } = require('module');
 const semver = require('semver');
 
-const MINIMUM_SAFE_VERSION = '5.0.8';
+// 5.0.8 cleared the advisory this guard was written for. Three more landed
+// since, fixed in 5.0.10, 5.0.11 and 5.0.12, so the old floor silently started
+// accepting a vulnerable tree: the root pin sat on 5.0.9 and passed.
+const MINIMUM_SAFE_VERSION = '5.0.12';
 const shouldRepair = process.argv.includes('--repair');
 const projectRoot = path.resolve(__dirname, '..');
 const piPackageJson = path.join(

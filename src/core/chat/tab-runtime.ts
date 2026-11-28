@@ -105,6 +105,7 @@ export class TabRuntime<
     readonly checkpointManager: TCheckpoint;
     turnCounter: number;
     suspendedMessages: any[];
+    suspendedLeafId?: string | null;
     streamingText: string;
     streamingThinking: string;
     isThinking: boolean;
@@ -201,6 +202,7 @@ export class TabRuntime<
         this.checkpointManager = options.checkpointManager;
         this.turnCounter = Math.max(0, Math.trunc(options.initialTurnCounter ?? 0));
         this.suspendedMessages = [];
+        this.suspendedLeafId = undefined;
         this.streamingText = '';
         this.streamingThinking = '';
         this.isThinking = false;
@@ -357,6 +359,7 @@ export class TabRuntime<
         this.projectToolDefault = projectToolDefault;
         this.turnCounter = Math.max(0, Math.trunc(initialTurnCounter));
         this.suspendedMessages = [];
+        this.suspendedLeafId = undefined;
         this.name = 'New Agent';
         this.streamingText = '';
         this.streamingThinking = '';

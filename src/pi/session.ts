@@ -1,5 +1,6 @@
 import * as process from 'node:process';
 import type { AgentSession, AgentSessionEvent, CreateAgentSessionOptions, ModelRuntime, ResourceLoader } from '@earendil-works/pi-coding-agent';
+import { redoBranchToLeaf, rollbackBranchToUserMessage } from './session-history';
 import type { Logger } from '../core/ports/logger';
 import { NOOP_PERF_LOGGER, type PerfLogger } from '../core/ports/perf-logger';
 import {
@@ -956,6 +957,158 @@ export class PiSessionManager {
         }));
     }
 
+    /**
+     * Copy this chat's history into a brand-new session file and return its path.
+     *
+     * The SDK writes the root-to-`entryId` path of the current branch into a
+     * fresh JSONL whose header records this session as its `parentSession`.
+     * Nothing is written to the session this tab owns, so the caller can open
+     * the result in another tab while this one keeps streaming.
+     *
+     * @param entryId Session entry the fork ends at. Defaults to the current
+     *                leaf, which copies the whole visible conversation.
+     */
+    async forkSession(entryId?: string): Promise<string> {
+        const sessionManager = this._sessionManager;
+        if (!sessionManager) {
+            throw new Error('This chat has no active session to fork.');
+        }
+        // A session file appears only once the SDK has flushed the first entry;
+        // forking before that would copy a header with no conversation in it.
+        if (!sessionManager.getSessionFile?.()) {
+            throw new Error(
+                'This chat has not been saved yet — send a message and wait for the reply before forking it.',
+            );
+        }
+        let targetEntryId = entryId ?? sessionManager.getLeafId?.();
+        if (!targetEntryId) {
+            throw new Error('This chat has no messages to fork yet.');
+        }
+        const severed = this._unresolvedToolCallNames(
+            sessionManager.getBranch?.(targetEntryId) ?? [],
+        );
+        if (severed.length > 0) {
+            // A chosen branch point is the user's decision and is refused, but
+            // a clone simply means "this chat" — and its leaf sits mid tool call
+            // whenever the agent is still streaming. Back up to the last point
+            // where every tool call had its result instead of failing.
+            if (entryId) {
+                throw new Error(
+                    `Cannot branch here: it would cut ${severed.join(', ')} off from its result. `
+                    + 'Pick the message that follows the tool output instead.',
+                );
+            }
+            const lastComplete = this._lastCompleteEntryId(sessionManager.getBranch?.() ?? []);
+            if (!lastComplete) {
+                throw new Error(
+                    `Cannot clone this chat yet: the tool call ${severed.join(', ')} has not returned a result. `
+                    + 'Wait for the current turn to finish.',
+                );
+            }
+            targetEntryId = lastComplete;
+        }
+        const forkedPath = sessionManager.createBranchedSession(targetEntryId);
+        if (!forkedPath) {
+            throw new Error('The forked session file could not be created.');
+        }
+        await this._sealForkedTurnLifecycle(forkedPath);
+        this._outputChannel.appendLine(
+            `Forked session at entry ${targetEntryId} into ${forkedPath}`,
+        );
+        return forkedPath;
+    }
+
+    /**
+     * Mark the forked branch's trailing turn as finished.
+     *
+     * A cut made mid-turn copies that turn's `started` marker while its
+     * `completed` stays behind the cut, and a branch ending on a user message
+     * looks unanswered. Both make the fork open with the "previous turn was
+     * interrupted" warning, which is wrong: nothing was interrupted, the branch
+     * was trimmed on purpose. Writing the closing marker into the new file
+     * settles it durably, so a later reload reads the same thing.
+     */
+    private async _sealForkedTurnLifecycle(forkedPath: string): Promise<void> {
+        const { SessionManager: SM } = await import('@earendil-works/pi-coding-agent');
+        const forked: any = SM.open(forkedPath, undefined);
+        const entries = forked.getBranch?.() ?? [];
+        const status = getLatestTurnLifecycleStatus(entries);
+        const looksUnfinished = status === 'started'
+            || status === 'interrupted'
+            || (status === undefined && hasIncompleteTurnTail(
+                entries.flatMap((entry: any) => (this._sessionEntryToContextMessages
+                    ? this._sessionEntryToContextMessages(entry)
+                    : entry?.type === 'message' && entry.message ? [entry.message] : [])),
+            ));
+        if (!looksUnfinished) return;
+        forked.appendCustomEntry(TURN_LIFECYCLE_CUSTOM_TYPE, { status: 'completed' });
+    }
+
+    /**
+     * Tool calls on a branch that never receive their result.
+     *
+     * The SDK copies a branch verbatim and does not reconcile tool calls, so a
+     * branch point placed between an assistant's tool call and the tool output
+     * produces a context every provider rejects. Detecting it here keeps that
+     * rule out of the UI, which has no business knowing what a provider accepts.
+     */
+    /**
+     * The last entry on a branch after which no tool call is still waiting for
+     * its result — the furthest point a clone can copy while staying valid.
+     */
+    private _lastCompleteEntryId(branch: readonly any[]): string | undefined {
+        const pending = new Set<string>();
+        let lastComplete: string | undefined;
+        for (const entry of branch) {
+            for (const message of this._contextMessagesOf(entry)) {
+                if (message?.role === 'assistant' && Array.isArray(message.content)) {
+                    for (const block of message.content) {
+                        if (block?.type === 'toolCall' && typeof block.id === 'string') {
+                            pending.add(block.id);
+                        }
+                    }
+                } else if (message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
+                    pending.delete(message.toolCallId);
+                }
+            }
+            if (pending.size === 0 && typeof entry?.id === 'string') {
+                lastComplete = entry.id;
+            }
+        }
+        return lastComplete;
+    }
+
+    private _contextMessagesOf(entry: any): any[] {
+        return this._sessionEntryToContextMessages
+            ? this._sessionEntryToContextMessages(entry)
+            : entry?.type === 'message' && entry.message
+                ? [entry.message]
+                : [];
+    }
+
+    private _unresolvedToolCallNames(branch: readonly any[]): string[] {
+        const pending = new Map<string, string>();
+        for (const entry of branch) {
+            const messages = this._sessionEntryToContextMessages
+                ? this._sessionEntryToContextMessages(entry)
+                : entry?.type === 'message' && entry.message
+                    ? [entry.message]
+                    : [];
+            for (const message of messages) {
+                if (message?.role === 'assistant' && Array.isArray(message.content)) {
+                    for (const block of message.content) {
+                        if (block?.type === 'toolCall' && typeof block.id === 'string') {
+                            pending.set(block.id, typeof block.name === 'string' ? block.name : 'a tool call');
+                        }
+                    }
+                } else if (message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
+                    pending.delete(message.toolCallId);
+                }
+            }
+        }
+        return [...new Set(pending.values())];
+    }
+
     async loadSession(sessionPath: string): Promise<void> {
         return this._runLifecycleTransition(async () => {
             if (!this._runtime.isReady) { return; }
@@ -1119,10 +1272,26 @@ export class PiSessionManager {
         return undefined;
     }
 
-    setMessages(msgs: any[]): void {
-        if (this._session?.state) {
-            this._session.state.messages = msgs;
-        }
+    /**
+     * Take the `userMessageIndex`-th user message and everything after it out
+     * of the model's context, returning the branch leaf that was active so a
+     * redo can restore it.
+     *
+     * Assigning `state.messages` used to do this, but `SessionManager` is
+     * canonical for the provider context since SDK 0.87 — see
+     * `pi/session-history.ts`.
+     */
+    rollbackHistoryToUserMessage(userMessageIndex: number): { previousLeafId: string | null } | undefined {
+        const session = this._session;
+        if (!session) return undefined;
+        return rollbackBranchToUserMessage(session as any, userMessageIndex);
+    }
+
+    /** Undo a `rollbackHistoryToUserMessage` by putting the leaf back. */
+    redoHistoryToLeaf(leafId: string | null): void {
+        const session = this._session;
+        if (!session) return;
+        redoBranchToLeaf(session as any, leafId);
     }
 
     markTurnStarted(): void {

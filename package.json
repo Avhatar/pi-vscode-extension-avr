@@ -2,7 +2,7 @@
   "name": "pi-code",
   "displayName": "Pi Code",
   "description": "Multi-model AI coding in editor tabs: subagents, Plan Mode, diffs and rollback, context and cost insights, web/MCP tools, Claude compatibility",
-  "version": "0.73.0",
+  "version": "0.74.0",
   "publisher": "Avhatar",
   "license": "MIT",
   "icon": "media/icons/piIcon1.png",
@@ -92,8 +92,28 @@
         "command": "pi-code.openRawView",
         "title": "Pi Code: Open Raw View for Active Chat",
         "icon": "$(inspect)"
+      },
+      {
+        "command": "pi-code.cloneChat",
+        "title": "Pi Code: Clone Chat",
+        "icon": "$(git-branch)"
       }
     ],
+    "menus": {
+      "editor/title/context": [
+        {
+          "command": "pi-code.cloneChat",
+          "when": "activeWebviewPanelId == 'pi-code.chatPanel'",
+          "group": "1_pi_code@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "pi-code.cloneChat",
+          "when": "activeWebviewPanelId == 'pi-code.chatPanel'"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "pi-code.focusChat",
@@ -336,16 +356,16 @@
     "deploy:major": "npm run version:major && npm run deploy"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.85.1",
-    "@earendil-works/pi-ai": "0.85.1",
-    "@earendil-works/pi-coding-agent": "0.85.1",
-    "@earendil-works/pi-tui": "0.85.1",
-    "brace-expansion": "5.0.9",
-    "marked": "^18.0.2",
+    "@earendil-works/pi-agent-core": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "brace-expansion": "5.0.12",
+    "marked": "^18.1.1",
     "minimatch": "^10.2.5",
-    "pi-mcp-adapter": "^2.11.0",
-    "pi-web-access": "^0.13.0",
-    "semver": "7.8.0",
+    "pi-mcp-adapter": "^6.0.0",
+    "pi-web-access": "^0.44.0",
+    "semver": "7.8.5",
     "typebox": "^1.1.38",
     "yaml": "^2.9.0"
   },
@@ -353,11 +373,11 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.110.0",
-    "@vscode/test-electron": "^2.5.2",
-    "esbuild": "^0.25.0",
-    "mocha": "^11.0.0",
-    "typescript": "^5.8.0",
-    "vitest": "^3.0.0"
+    "@vscode/test-electron": "^3.1.0",
+    "esbuild": "^0.28.2",
+    "mocha": "^12.0.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
   },
   "author": "Timofei Nikitchenko",
   "repository": {

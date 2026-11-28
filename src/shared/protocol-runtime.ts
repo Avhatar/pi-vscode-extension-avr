@@ -87,6 +87,10 @@ export const AgentClientMessageSchema = Type.Union([
     Type.Object({ type: Type.Literal('restoreCheckpoint'), messageIndex: Type.Number() }, StrictObject),
     Type.Object({ type: Type.Literal('redoCheckpoint') }, StrictObject),
     Type.Object({ type: Type.Literal('createTab') }, StrictObject),
+    Type.Object({
+        type: Type.Literal('forkChat'),
+        entryId: Type.Optional(Type.String()),
+    }, StrictObject),
     Type.Object({ type: Type.Literal('closeTab'), tabId: Type.String() }, StrictObject),
     Type.Object({ type: Type.Literal('switchTab'), tabId: Type.String() }, StrictObject),
     Type.Object({ type: Type.Literal('getSkills') }, StrictObject),

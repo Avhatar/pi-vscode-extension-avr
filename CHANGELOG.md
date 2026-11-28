@@ -8,6 +8,19 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, and Claude Fable 5.2 are available through the updated Pi SDK 1.7.0 catalog, with model-specific image and thinking support; DeepSeek V4.1 Flash and V4 Pro remain available under their existing names.
+
+### Changed
+- Pi now defaults to keeping eligible prompt caches warm between turns for up to 30 minutes when it expects the refresh to pay for itself. This can make billable background requests; an explicit global Pi `cacheWarming` setting still takes precedence (`streaming` retains the previous behavior, and `off` disables warming).
+
+### Fixed
+- Extension integration checks now launch a separate VS Code test host, await extension activation, and propagate actual test failures instead of reporting success without executing the suite.
+- The context selector now offers the documented 1,050,000-token direct-API ceiling for GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra while keeping the cheaper 272,000-token window as the default and leaving Codex limits account-specific.
+
+## [0.74.0] - 2026-10-24
+
+### Added
+- Chats can now be cloned and branched. The new clone button in the chat toolbar, and the `Pi Code: Clone Chat` entry in a chat tab's right-click menu, open a copy of the whole conversation in a new tab; right-clicking any message offers `Branch from here`, which opens a new chat holding that message and everything before it. The original chat is untouched in both cases and can keep streaming, and the copy is named after it so the two tabs stay distinguishable. Branching at a point that would separate a tool call from its output is refused with an explanation instead of producing a chat the provider rejects.
 - The cache selector now shows a live, color-coded estimated lifetime for Anthropic and Bedrock Claude prompt caches and for direct OpenAI fixed-retention caches (30 minutes or 24 hours, depending on the model); its tooltip explains the last reported cache activity, cold state, and why other providers cannot show a countdown.
 - Models that offer a larger context window only at a higher rate can now be switched between the cheaper window and their full ceiling from the context chip in the chat footer. The menu offers whichever of the two is not in use, names both token counts, and warns when returning to the smaller window will compact the conversation. The choice applies to every chat and is remembered across window reloads.
 
@@ -15,6 +28,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - GPT-5.x and GPT-6 models now start on the context window below their more expensive long-context rate instead of their maximum, so conversations are compacted before they cross that threshold. This applies both to a direct OpenAI key and to the same models through a Codex subscription. Models whose larger window is not priced higher — GPT-6 Astra through Codex — keep using their full ceiling and offer no selector.
 - Chats now show which model is awaiting a response, how long it has been waiting, and when a provider request is being retried; subagent rows expose the same provider-wait and retry activity.
 - Codex and Azure OpenAI cache controls now identify expiry as provider-managed instead of claiming that Pi Code can select a 24-hour retention window.
+- Pi Code now runs on Pi SDK 1.4.0, up from 0.85.1. This brings Claude Opus 5.5 and Haiku 5.5, GPT-6 Sol, GPT-6 Luna and GPT-6.1 Sol, Grok 4.7 as the xAI default, codemode with MCP, per-key OpenRouter model lists, prompt cache warming, and per-model compaction budgets.
+- The bundled web tools are much further along: web search can now be pointed at Linkup, DeepSeek, Ceramic, Perplexity, Jina, Serper, SerpApi, Mistral and other providers or routed through a gateway, page fetches accept a custom user agent and an optional same-origin redirect policy, and PDFs can be handed to a document parser you run yourself.
+- The bundled MCP support moves from pi-mcp-adapter 2.11 to 6.0. MCP tools are now reachable from `codemode` scripts and `tool_search` instead of being invisible to them, each MCP call is offered for approval individually, a repeated workflow can be saved as a named script tool that a subagent can be restricted to, servers added with `pi mcp add` and servers registered by other Pi extensions are picked up, HTTP servers can reuse a provider token you already signed in with, and tools a server marks destructive can be gated behind approval while read-only ones run freely.
+- On first use after this update, Pi's built-in MCP extension is switched off in your global Pi settings so it stops running alongside the adapter that replaces it. Turning it back on under Built-in extensions in `pi config` sticks.
+- DeepSeek V4.1 Flash now comes from the Pi SDK's own model catalog instead of being added by Pi Code. The model, its image support, its 1M-token context window and its provider quirks are unchanged.
 
 ### Fixed
 - Parent agents can no longer finish while background subagents are still working: Pi Code holds the orchestration open, delivers every child outcome in one mandatory review turn, and cancels owned children when the user explicitly stops the parent.
@@ -23,6 +41,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hidden chat tabs no longer load their entire transcript in the background, preventing very long sessions from consuming gigabytes of webview memory and making Pi Code tabs appear blank or slow to reopen.
 - The thinking-level picker now shows only levels supported by the selected model, so choosing Extra High on DeepSeek V4.1 Flash no longer jumps unexpectedly to Max.
 - Automatic provider retries no longer make a busy chat look idle or flash an intermediate failure as final, stopped requests with no response now say that they were stopped, and exhausted child-provider failures surface their real error instead of triggering another completion request.
+- Rolling a chat back to a checkpoint again removes the undone turns from what the model sees. They had stopped being removed in practice, so the agent could still answer from a conversation the chat had already rewound. Redoing a rollback restores the turns without duplicating them.
+- DeepSeek turn and balance figures are no longer overstated. Off-peak turns were being billed at DeepSeek's peak rate after the model catalog switched to quoting peak prices; the published half-price off-peak discount is applied again.
 
 ## [0.73.0] - 2026-09-14
 

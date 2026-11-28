@@ -11,6 +11,8 @@ Nothing here imports `vscode`. Do not add such an import.
 [`ChatHost<TTab>`](../../../../src/core/chat/chat-host.ts#L131) receives `ChatHostOptions<TTab>` at construction: a `TabRegistry`, a `ChatService`, a `ChatCommandService`, a per-tab factory, callbacks, a `stateContext`, `preferences`, `effects`, `eventEffects`. Its lifecycle surface is:
 
 - [`createTab()`](../../../../src/core/chat/chat-host.ts#L158) — invokes factory, registers, calls `bindTab / persistTabs / tabsChanged / openTab` effects.
+- [`createTabFromSessionPath(sessionPath, options?)`](../../../../src/core/chat/chat-host.ts) — registers a tab for a session already on disk. It registers only by default, because the panel serializer and the launcher attach their own view afterwards. `reveal` additionally activates the tab and fires `tabsChanged / openTab / publishState`; `name` renames both the tab and the new session file through `setSessionName`, instead of letting `refreshTabName` adopt the inherited one.
+- The `forkSession` intent composes the two: `tab.session.forkSession(entryId?)` writes the copy, then `createTabFromSessionPath(..., { reveal: true, name })` brings it to the front. The source tab is never replaced and keeps streaming. `_forkTabName` supplies the name, because a fork inherits the source's stored name and would otherwise present two identically labelled editor tabs.
 - [`restoreTabs(persisted, bootstrapTabId?)`](../../../../src/core/chat/chat-host.ts#L190) — batch restoration from serialized state.
 - [`dropTab`](../../../../src/core/chat/chat-host.ts#L227), [`closeTab`](../../../../src/core/chat/chat-host.ts#L235), [`detachTab`](../../../../src/core/chat/chat-host.ts#L252) — three variants of removal (with / without minimum-size enforcement).
 - [`activateTab`](../../../../src/core/chat/chat-host.ts#L244), [`switchTab`](../../../../src/core/chat/chat-host.ts#L258) — activation with different semantics.
@@ -84,6 +86,10 @@ Delegated runs are accounted on a separate channel because child sessions never 
 - `mergeToolStats(...breakdowns)`, `isDelegationToolName(name)` — [tool-timing.ts](../../../../src/shared/tool-timing.ts)
 - `accumulateToolStat`, `toolStatEntries`, `toolStatDisplayName` — [tool-timing.ts](../../../../src/shared/tool-timing.ts)
 - `subagentStatStatus`, `sortSubagentStats`, `totalSubagentStats`, `parseSubagentStatEntries` — [tool-timing.ts](../../../../src/shared/tool-timing.ts)
+
+**Methods — tab lifecycle:**
+- `createTab()`, `createTabFromSessionPath(sessionPath, options?)` — [chat-host.ts](../../../../src/core/chat/chat-host.ts)
+- `_forkTabName(sourceName)` — first free `<name> (copy)` / `<name> (copy N)` across registered tabs [chat-host.ts](../../../../src/core/chat/chat-host.ts)
 
 **Methods — feature toggles (host-side):**
 - `setActiveTodoEnabled`, `setActiveSubagentsEnabled`, `setActivePlanModeEnabled`, `setActiveFileUndoViewEnabled` — [chat-host.ts:269](../../../../src/core/chat/chat-host.ts#L269)

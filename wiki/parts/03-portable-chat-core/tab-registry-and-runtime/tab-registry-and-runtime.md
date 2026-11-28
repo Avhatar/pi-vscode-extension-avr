@@ -17,7 +17,7 @@ Invariants: **deterministic insertion order**; **at most one active tab**; **no 
 
 - Identity: `id`, `name`.
 - Managers: `session`, `diffManager`, `checkpointManager`.
-- Turn accounting: `turnCounter`, `suspendedMessages`, `streamingText`, `streamingThinking`, `isThinking`, `thinkingStartTime`, `streamingThinkingDuration`.
+- Turn accounting: `turnCounter`, `suspendedMessages`, `suspendedLeafId` (the branch leaf a rollback left behind, for redo), `streamingText`, `streamingThinking`, `isThinking`, `thinkingStartTime`, `streamingThinkingDuration`.
 - Timing: `agentStartTime`, `totalTurnDurationMs`, `lastTurnEndAt`, `maxIdleGapMs`, bounded `toolDurations: Map<callId, durationMs>`, and three current-turn accumulators keyed by display name: `turnToolStats` (every own call), `turnDirectToolStats` (own calls minus the delegation wrapper), `turnChildToolStats` (calls made inside delegated runs). Non-tool time comes from `turnToolBusyMs` plus its `turnToolInFlight` / `turnToolBusySince` interval-union bookkeeping. Compaction is timed via `compactionStartedAt` into `turnCompactionMs` (inside the turn) or `pendingCompactionMs` (the pre-prompt overflow check, charged to the next turn).
 - Delegated-run timing: bounded `subagentStats: Map<agentId, SubagentStatEntry>` (rows mutated in place), `turnSubagentIds: Set<agentId>` (runs first seen during the current turn), `subagentTurnKey: Map<agentId, metaKey>` (which turn to re-persist when a run settles late), `pendingSubagentTools: Map<namespacedCallId, { startTime, name }>` (the name is resolved at tool start, where MCP-qualifying arguments are present).
 - Queue: `queuedMessages[]`, `queuedRetryHead`, `queuedRetryAttempts`.

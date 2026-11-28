@@ -346,5 +346,6 @@ After deploy + window reload:
 | `[Unreleased] section is empty` | No changelog entries | Add changes to CHANGELOG.md under `[Unreleased]` |
 | `Cannot find package 'proper-lockfile'` | `node_modules` was selectively excluded from the VSIX or the production install is incomplete | Keep `node_modules` unfiltered, run `npm install`, then use `npm run deploy` |
 | Code changes not visible | Old VSIX installed | `npm run deploy`, then Reload Window |
+| `Cannot find module ...` naming a path inside the *old* dependency layout, raised on first use rather than at activation | Deployed over a running window. The host kept module paths it had already resolved, while the reinstall replaced the directory. Lazily imported provider modules only load on the first request that needs them, so the dangling path surfaces at prompt time | Reload Window. Confirm the install is healthy rather than assuming: the reported path should be absent from the new tree, and importing the named module out of the installed extension directory should succeed |
 | VSIX is materially larger than the previous release or contains test/build packages | Dev dependencies were not pruned, or a runtime dependency grew | Run `npm prune --omit=dev`, inspect `npx @vscode/vsce ls`, then package again |
 | Extension works in F5 but not installed | Packaging bug | Always test with real VSIX install |

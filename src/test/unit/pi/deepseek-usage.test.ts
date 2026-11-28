@@ -119,8 +119,11 @@ describe('DeepSeek usage accounting', () => {
         expect(isDeepSeekPeakHour(Date.UTC(2026, 8, 12, 2, 0))).toBe(false);
         expect(isDeepSeekPeakHour(Date.UTC(2026, 8, 13, 8, 0))).toBe(false);
 
-        expect(deepSeekRateMultiplier(Date.UTC(2026, 8, 14, 2, 0))).toBe(2);
-        expect(deepSeekRateMultiplier(Date.UTC(2026, 8, 14, 12, 0))).toBe(1);
+        // The bundled catalog quotes DeepSeek's peak rate, so a peak turn is
+        // booked at face value and an off-peak turn gets the published
+        // half-price discount.
+        expect(deepSeekRateMultiplier(Date.UTC(2026, 8, 14, 2, 0))).toBe(1);
+        expect(deepSeekRateMultiplier(Date.UTC(2026, 8, 14, 12, 0))).toBe(0.5);
     });
 
     it('formats USD with at most two decimals while keeping tiny non-zero costs visible', () => {

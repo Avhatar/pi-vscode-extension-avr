@@ -121,6 +121,50 @@ body[data-mode="panel"] .tab-strip,
     object-fit: contain;
     filter: brightness(0) invert(0.8);
 }
+/* Inline toolbar glyphs follow the toolbar's text color instead of the
+   brightness/invert filter the PNG icons need. */
+.panel-toolbar-icon-svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+    opacity: 0.8;
+}
+.panel-toolbar .panel-toolbar-btn:hover .panel-toolbar-icon-svg {
+    opacity: 1;
+}
+
+/* Context menu opened by right-clicking a transcript message. Positioned in
+   viewport coordinates by the webview, so it must escape the message list's
+   scroll container. */
+.context-menu {
+    position: fixed;
+    z-index: 40;
+    min-width: 160px;
+    padding: 4px;
+    border: 1px solid var(--vscode-menu-border, var(--vscode-editorWidget-border, rgba(128,128,128,0.35)));
+    border-radius: 4px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-menu-foreground, var(--vscode-editorWidget-foreground));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,0.35));
+}
+.context-menu-item {
+    display: block;
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.context-menu-item:hover,
+.context-menu-item:focus-visible {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+    color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
+    outline: none;
+}
 .panel-rename-form {
     display: flex;
     align-items: center;

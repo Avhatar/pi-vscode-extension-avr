@@ -25,7 +25,7 @@ describe('Protocol types', () => {
         const agentClientTypes = [
             'prompt', 'steer', 'followUp', 'abort', 'getModels', 'setModel', 'toggleFavorite',
             'setThinkingLevel', 'newSession', 'loadSession', 'getSessions', 'getState',
-            'getTranscriptPage', 'renameTab', 'undoFileChange', 'restoreCheckpoint', 'redoCheckpoint', 'createTab', 'closeTab',
+            'getTranscriptPage', 'renameTab', 'undoFileChange', 'restoreCheckpoint', 'redoCheckpoint', 'createTab', 'forkChat', 'closeTab',
             'switchTab', 'getSkills', 'searchWorkspaceFiles', 'queueMessage', 'editQueuedMessage',
             'removeQueuedMessage', 'cancelQueue', 'setCacheMode', 'setContextWindowMode', 'setTodoEnabled',
             'setSubagentsEnabled', 'setPlanModeEnabled', 'setFileUndoViewEnabled',
@@ -64,7 +64,7 @@ describe('Protocol types', () => {
             ...agentClientTypes,
             ...platformClientTypes,
             ...vsCodeClientTypes,
-        ]).toHaveLength(41);
+        ]).toHaveLength(42);
         expect([
             ...agentServerTypes,
             ...platformServerTypes,
