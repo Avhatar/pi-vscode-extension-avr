@@ -49,6 +49,8 @@ import { decideInputSubmit, isCompactCommandText } from './input-submit-policy';
 import { getTurnOutcomeNotice, type TurnOutcomeNotice } from './turn-outcome-notice';
 import { shouldAutoLoadOlderTranscript } from './transcript-autoload';
 import { getThinkingLevelOptions } from './thinking-level-options';
+import { bindChatFileDrop } from './chat-file-drop';
+import { prepareAttachmentBatch } from './attachment-batch';
 
 declare function acquireVsCodeApi(): {
     postMessage(message: unknown): void;
@@ -120,6 +122,8 @@ const foldoutStates = new Map<string, boolean>();
 let footerDetailsExpanded = true;
 let currentImageAttachments: ImageAttachment[] = [];
 let currentFileAttachments: FileAttachment[] = [];
+const createAttachmentWork = () => ({ pending: 0, errors: new Set<string>() });
+let attachmentWork = createAttachmentWork();
 
 const SUPPORTED_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const MAX_IMAGES_PER_MESSAGE = 5;
@@ -431,6 +435,9 @@ function handleConfirmResult(action: string, confirmed: boolean, payload?: any):
 function applyStateSync(s: SerializedAgentState): void {
     const prevTab = state.activeTabId;
     const incomingTabId = s.activeTabId ?? '';
+    if (prevTab !== incomingTabId || state.sessionId !== s.sessionId) {
+        attachmentWork = createAttachmentWork();
+    }
 
     // Save draft for the outgoing tab before we switch
     if (prevTab && prevTab !== incomingTabId && skeletonBuilt) {
@@ -549,6 +556,7 @@ function applyStateSync(s: SerializedAgentState): void {
         reconcileTurnActivityIndicator();
         updateScrollButton();
     }
+    renderAttachmentFeedback();
 }
 
 function handleAgentEvent(event: any): void {
@@ -923,6 +931,10 @@ function render(): void {
     inputContainer.appendChild(fileMentionMenu);
     const area = el('div', 'input-area');
     area.innerHTML = `<div id="attachment-preview" class="attachment-preview" style="display: none;"></div><div class="input-text-wrap"><div id="input-highlight" class="input-highlight" aria-hidden="true"></div><textarea id="input" placeholder="Ask Pi anything..." rows="1"></textarea></div><input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.json,.xml,.html,.htm,.css,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.java,.c,.cpp,.h,.hpp,.cs,.swift,.kt,.kts,.scala,.sh,.bash,.zsh,.fish,.yaml,.yml,.toml,.ini,.cfg,.conf,.env,.csv,.log,.sql,.r,.m,.mm,.pl,.pm,.php,.vue,.svelte,.astro,.graphql,.gql,.proto,.tf,.tfvars,.dockerfile,.makefile,.cmake,.gradle,.properties,.gitignore" multiple hidden>`;
+    const attachmentFeedback = el('div', 'attachment-feedback');
+    attachmentFeedback.id = 'attachment-feedback';
+    attachmentFeedback.setAttribute('role', 'status');
+    area.prepend(attachmentFeedback);
     inputContainer.appendChild(area);
     const footer = el('div', 'input-footer');
     inputContainer.appendChild(footer);
@@ -930,6 +942,10 @@ function render(): void {
     detailsFooter.id = 'input-details-footer';
     app.appendChild(inputContainer);
     app.appendChild(detailsFooter);
+    const dropOverlay = el('div', 'file-drop-overlay');
+    dropOverlay.setAttribute('aria-hidden', 'true');
+    dropOverlay.appendChild(el('span', 'file-drop-label', 'Drop files or images to attach'));
+    app.appendChild(dropOverlay);
 
     // Bind stable event listeners (these elements persist for the lifetime of the skeleton)
     bindStableEvents();
@@ -4439,12 +4455,6 @@ function classifyFile(file: File): 'image' | 'text' | 'binary' | 'unsupported' {
     return 'unsupported';
 }
 
-function hasAttachableFiles(dataTransfer: DataTransfer | null): boolean {
-    if (!dataTransfer) return false;
-    return Array.from(dataTransfer.items ?? []).some((item) => item.kind === 'file')
-        || Array.from(dataTransfer.files ?? []).some((file) => classifyFile(file) !== 'unsupported');
-}
-
 async function handleAttachPaste(event: ClipboardEvent): Promise<void> {
     const items = Array.from(event.clipboardData?.items ?? []);
     const files = items
@@ -4456,64 +4466,83 @@ async function handleAttachPaste(event: ClipboardEvent): Promise<void> {
     await addAttachedFiles(files);
 }
 
-async function handleAttachDrop(event: DragEvent): Promise<void> {
-    const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => classifyFile(file) !== 'unsupported');
-    if (files.length === 0) return;
-    event.preventDefault();
-    await addAttachedFiles(files);
+function renderAttachmentFeedback(): void {
+    const feedback = document.getElementById('attachment-feedback');
+    if (!feedback) return;
+    const isPreparing = attachmentWork.pending > 0;
+    const message = isPreparing ? 'Attaching files…' : [...attachmentWork.errors].join('\n');
+    feedback.classList.toggle('attachment-feedback--error', !isPreparing && message !== '');
+    if (feedback.textContent !== message) feedback.textContent = message;
 }
 
-async function addAttachedFiles(files: File[]): Promise<void> {
-    for (const file of files) {
-        const classification = classifyFile(file);
-        if (classification === 'unsupported') {
-            showError(`Unsupported file type: ${file.name || file.type || 'unknown file'}`);
-            continue;
+async function addAttachedFiles(files: File[], warning?: string): Promise<void> {
+    if (files.length === 0 && !warning) return;
+    const { activeTabId } = state;
+    const work = attachmentWork;
+    if (work.pending === 0) work.errors.clear();
+    if (!activeTabId) {
+        work.errors.add('Wait for the chat to finish loading before attaching files.');
+        renderAttachmentFeedback();
+        return;
+    }
+    if (warning) work.errors.add(warning);
+    work.pending++;
+    renderAttachmentFeedback();
+
+    const hasRoom = (kind: 'image' | 'file', stagedCount = 0): boolean => {
+        const isImage = kind === 'image';
+        const count = isImage ? currentImageAttachments.length : currentFileAttachments.length;
+        const limit = isImage ? MAX_IMAGES_PER_MESSAGE : MAX_FILE_ATTACHMENTS;
+        if (count + stagedCount < limit) return true;
+        work.errors.add(`You can attach up to ${limit} ${kind}s per message.`);
+        return false;
+    };
+
+    try {
+        const batch = await prepareAttachmentBatch(files, {
+            isCurrent: () => work === attachmentWork,
+            prepare: async (file, staged) => {
+                const classification = classifyFile(file);
+                if (classification === 'unsupported') {
+                    work.errors.add(`Unsupported file type: ${file.name || file.type || 'unknown file'}`);
+                    return;
+                }
+                const kind = classification === 'image' ? 'image' : 'file';
+                if (!hasRoom(kind, staged.filter((attachment) => attachment.type === kind).length)) return;
+                if (classification === 'text' && file.size > MAX_FILE_SIZE_BYTES) {
+                    work.errors.add(`File "${file.name}" is too large (${formatBytes(file.size)}). Maximum size is ${formatBytes(MAX_FILE_SIZE_BYTES)}.`);
+                    return;
+                }
+                try {
+                    if (classification === 'image') return await fileToImageAttachment(file, inferImageMimeType(file)!);
+                    if (classification === 'text') return await fileToFileAttachment(file);
+                    return {
+                        type: 'file', data: '', mimeType: file.type || 'application/octet-stream',
+                        name: file.name, size: file.size, binary: true,
+                    };
+                } catch (error) {
+                    work.errors.add(`Could not attach ${kind}: ${error instanceof Error ? error.message : String(error)}`);
+                    return;
+                }
+            },
+        });
+        if (!batch || work !== attachmentWork) return;
+        for (const attachment of batch) {
+            // Another batch may have filled the remaining slots while this one was reading.
+            if (!hasRoom(attachment.type)) continue;
+            if (attachment.type === 'image') currentImageAttachments.push(attachment);
+            else currentFileAttachments.push(attachment);
         }
-        if (classification === 'binary') {
-            if (currentFileAttachments.length >= MAX_FILE_ATTACHMENTS) {
-                showError(`You can attach up to ${MAX_FILE_ATTACHMENTS} files per message.`);
-                break;
-            }
-            currentFileAttachments.push({
-                type: 'file' as const,
-                data: '',
-                mimeType: file.type || 'application/octet-stream',
-                name: file.name,
-                size: file.size,
-                binary: true,
-            });
-        } else if (classification === 'image') {
-            if (currentImageAttachments.length >= MAX_IMAGES_PER_MESSAGE) {
-                showError(`You can attach up to ${MAX_IMAGES_PER_MESSAGE} images per message.`);
-                break;
-            }
-            const mimeType = inferImageMimeType(file)!;
-            try {
-                currentImageAttachments.push(await fileToImageAttachment(file, mimeType));
-            } catch (err: any) {
-                showError(`Could not attach image: ${err?.message ?? String(err)}`);
-            }
-        } else {
-            if (currentFileAttachments.length >= MAX_FILE_ATTACHMENTS) {
-                showError(`You can attach up to ${MAX_FILE_ATTACHMENTS} files per message.`);
-                break;
-            }
-            if (file.size > MAX_FILE_SIZE_BYTES) {
-                showError(`File "${file.name}" is too large (${formatBytes(file.size)}). Maximum size is ${formatBytes(MAX_FILE_SIZE_BYTES)}.`);
-                continue;
-            }
-            try {
-                currentFileAttachments.push(await fileToFileAttachment(file));
-            } catch (err: any) {
-                showError(`Could not attach file: ${err?.message ?? String(err)}`);
-            }
+    } finally {
+        work.pending--;
+        if (work === attachmentWork) {
+            draftImages.set(activeTabId, [...currentImageAttachments]);
+            draftFiles.set(activeTabId, [...currentFileAttachments]);
+            renderAttachmentPreview();
+            renderAttachmentFeedback();
+            updateInputArea();
         }
     }
-    draftImages.set(state.activeTabId, [...currentImageAttachments]);
-    draftFiles.set(state.activeTabId, [...currentFileAttachments]);
-    renderAttachmentPreview();
-    updateInputArea();
 }
 
 async function fileToImageAttachment(file: File, mimeType: string): Promise<ImageAttachment> {
@@ -4680,7 +4709,9 @@ function clearAttachments(): void {
     currentFileAttachments = [];
     draftImages.delete(state.activeTabId);
     draftFiles.delete(state.activeTabId);
+    attachmentWork.errors.clear();
     renderAttachmentPreview();
+    renderAttachmentFeedback();
     updateInputArea();
 }
 
@@ -4813,21 +4844,6 @@ function bindStableEvents(): void {
         const files = Array.from(fileInput.files ?? []);
         fileInput.value = '';
         void addAttachedFiles(files);
-    });
-
-    const inputContainer = document.querySelector('.input-container') as HTMLElement | null;
-    inputContainer?.addEventListener('dragover', (e) => {
-        if (hasAttachableFiles(e.dataTransfer)) {
-            e.preventDefault();
-            inputContainer.classList.add('drag-over');
-        }
-    });
-    inputContainer?.addEventListener('dragleave', () => {
-        inputContainer.classList.remove('drag-over');
-    });
-    inputContainer?.addEventListener('drop', (e) => {
-        inputContainer.classList.remove('drag-over');
-        void handleAttachDrop(e);
     });
 }
 
@@ -4994,6 +5010,7 @@ function submitInput(options: { steerRequested: boolean }): void {
         isCompacting: state.isCompacting,
         isRetrying: state.providerActivity?.kind === 'retrying',
         hasAttachments: currentImageAttachments.length > 0 || currentFileAttachments.length > 0,
+        isPreparingAttachments: attachmentWork.pending > 0,
         steerRequested: options.steerRequested,
     });
 
@@ -6179,6 +6196,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 render();
+bindChatFileDrop(document.body, addAttachedFiles);
 
 async function initializeAgentConnection(): Promise<void> {
     const response = await requestInitialAgentState(connection);

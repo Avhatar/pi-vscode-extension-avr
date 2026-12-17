@@ -49,6 +49,33 @@ body {
     position: relative;
 }
 
+.file-drop-overlay {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 110;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    border: 2px dashed var(--focus-border);
+    background: var(--vscode-editorGroup-dropBackground, transparent);
+}
+
+.file-drop-active #app > .file-drop-overlay {
+    display: flex;
+}
+
+.file-drop-label {
+    margin: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--focus-border);
+    border-radius: var(--radius);
+    background: var(--card-bg);
+    color: var(--fg);
+    text-align: center;
+    font-weight: 600;
+}
+
 /* ── Header / Tab strip ── */
 .header {
     display: flex;
@@ -1609,9 +1636,20 @@ body[data-mode="panel"] .tab-strip,
     position: relative;
 }
 
-.input-container.drag-over {
-    border-color: var(--focus-border);
-    box-shadow: 0 0 0 1px var(--focus-border);
+.attachment-feedback {
+    max-height: 5em;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    color: var(--muted);
+}
+
+.attachment-feedback:not(:empty) {
+    padding: 4px 8px 0;
+}
+
+.attachment-feedback--error {
+    color: var(--error-fg);
 }
 
 body[data-mode="panel"] .input-container {

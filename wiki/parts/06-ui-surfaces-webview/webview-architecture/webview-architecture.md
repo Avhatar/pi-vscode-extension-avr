@@ -43,6 +43,8 @@ Plus helper modules imported by the chat panel:
 
 **Drafts.** The chat webview keeps three per-tab maps (`draftTexts`, `draftImages`, `draftFiles`) keyed by `tabId`. Switching tabs saves the current input, restores the target tab's draft. Not persisted across window reload; they live only in the webview's in-memory state.
 
+**Chat-wide file drop.** When VS Code delivers a native file drag to the webview, the chat panel shows a visible drop cue and accepts the drop anywhere over the panel. Supported files and images use the existing attachment processing and per-tab draft previews. The composer shows attachment progress and errors, and rejects an attempted send while files are still being read; dropping never sends the draft. The wider drop target does not change the message protocol or expand PDF or other binary processing.
+
 **Theming.** [src/webview/styles/main.css](../../../../src/webview/styles/main.css) declares a top-level CSS custom property block that maps `--vscode-*` tokens to semantic names (`--bg`, `--fg`, `--border`, `--focus-border`, `--btn-bg`, `--error-fg`, `--link`). Every subsequent rule uses those semantic names. Fallbacks in `var(...)` handle the rare case where a theme omits a `--vscode-*` token.
 
 **Markdown.** The chat webview vendors `marked.js` and installs a custom renderer for code blocks (adds a copy button + language label) and code spans (HTML-escapes to prevent injection). No other webview uses `marked`.
@@ -107,5 +109,6 @@ Plus helper modules imported by the chat panel:
 - **Pattern — provider wait is host state, not a webview-only timer.** `ProviderActivity` crosses in every state snapshot so a newly attached panel reconstructs the current wait/retry phase; the webview only formats elapsed time. Writing the status into transcript/model context or relying only on one-shot events would respectively pollute prompts or lose the state on reload.
 - **Pattern — ticking labels update in place.** The prompt-cache clock shares the existing one-second UI loop and mutates only `.footer-cache-lifetime` plus the selector tooltip. Calling `updateInputArea()` every second would repeatedly destroy picker DOM and keyboard focus.
 - **Pattern — drafts are session-lifetime, not persistent.** Users expect that closing and reopening the window forgets drafts (they can retype); switching tabs preserves them (they were typing right there). Match this expectation.
+- **Pitfall — a drag from a file source is not necessarily a native file drop.** This path requires VS Code to expose native `File` objects to the webview; do not assume every host and OS combination does so. VS Code Explorer drops that provide only URIs are not handled.
 - **Pitfall — `data-mode` and `data-tab-id` are load-bearing.** The panel provider sets them on `#app`. If you introduce a new mode, wire the CSS switches at the same time.
 - **Pitfall — bundle size matters.** Webview code loads on every panel open. Every new dependency (a markdown library, a syntax highlighter, an icon set) inflates every load. The `marked.js` inclusion is deliberate and scoped to the chat webview alone.

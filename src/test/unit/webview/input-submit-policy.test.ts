@@ -8,6 +8,7 @@ function context(overrides: Partial<Parameters<typeof decideInputSubmit>[0]> = {
         isCompacting: false,
         isRetrying: false,
         hasAttachments: false,
+        isPreparingAttachments: false,
         steerRequested: false,
         ...overrides,
     };
@@ -18,6 +19,15 @@ describe('webview input submit policy', () => {
         expect(decideInputSubmit(context())).toEqual({ kind: 'send' });
         expect(decideInputSubmit(context({ hasAttachments: true, text: '' })))
             .toEqual({ kind: 'send' });
+    });
+
+    it('keeps the prompt in the draft while attachments are still being read', () => {
+        const pending = { isPreparingAttachments: true };
+        expect(decideInputSubmit(context(pending))).toEqual({
+            kind: 'reject',
+            message: 'Wait for files to finish attaching before sending.',
+        });
+        expect(decideInputSubmit(context({ ...pending, isStreaming: true, steerRequested: true })).kind).toBe('reject');
     });
 
     it('queues while a compaction runs instead of dispatching a doomed prompt', () => {

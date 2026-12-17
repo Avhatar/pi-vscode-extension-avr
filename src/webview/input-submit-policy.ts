@@ -8,6 +8,7 @@ export interface InputSubmitContext {
     /** The SDK is between provider attempts, so there is no active turn to steer. */
     readonly isRetrying: boolean;
     readonly hasAttachments: boolean;
+    readonly isPreparingAttachments: boolean;
     /** The user asked for mid-stream injection (Ctrl/Cmd+Enter). */
     readonly steerRequested: boolean;
 }
@@ -35,6 +36,9 @@ export function isCompactCommandText(text: string): boolean {
  * typed then belongs in the queue rather than on the wire.
  */
 export function decideInputSubmit(context: InputSubmitContext): InputSubmitDecision {
+    if (context.isPreparingAttachments) {
+        return { kind: 'reject', message: 'Wait for files to finish attaching before sending.' };
+    }
     const text = context.text.trim();
     const busy = context.isStreaming || context.isCompacting || context.isRetrying;
     if (!busy) return { kind: 'send' };

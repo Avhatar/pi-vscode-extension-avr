@@ -12,6 +12,12 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-11-28 — Chat-wide native file drop
+
+- **Code:** The chat panel highlights native file drags delivered by VS Code and adds dropped files and images to the draft attachment preview without sending the draft.
+- **Wiki:** `webview-architecture.md` describes the wider drop area, unchanged attachment processing, and the limitation for URI-only Explorer drops.
+- **Escalations:** none.
+
 ## 2026-11-28 — Pi SDK 1.7 and current model support
 
 - **Code:** The four direct Pi SDK packages move from 1.4.0 to 1.7.0, supplying GPT-6.2 Astra/Sol, GPT-6.1 Terra and Claude Fable 5.2 without a local catalog shim. Direct OpenAI context overrides pair the three new GPT models' conservative 272K window with their documented 1.05M ceiling; Codex remains account-specific. Hermetic catalog tests cover model availability, images, thinking and unchanged DeepSeek IDs. Offline catalog networking is unchanged. Integration verification now launches the actual Electron test host through `runTests`, clears its inherited Node-mode flag, uses Mocha's matching TDD interface and waits for extension activation.
