@@ -18,6 +18,12 @@ Format for each entry:
 - **Wiki:** `models-and-auth.md` documents the temporary provider decorator, its configuration guard, upstream precedence, startup refresh barrier, and versioned context metadata.
 - **Escalations:** none.
 
+## 2026-12-02 — Pi Code 0.75.0 release preparation
+
+- **Code:** Recorded 0.74.0 as the last version shipped and prepared the 0.75.0 changelog and Marketplace description against the published VSIX.
+- **Wiki:** `packaging-and-release.md` records how to avoid the Windows drive-letter casing failure when collecting Vitest tests.
+- **Escalations:** none.
+
 ## 2026-11-28 — Chat-wide native file drop
 
 - **Code:** The chat panel highlights native file drags delivered by VS Code and adds dropped files and images to the draft attachment preview without sending the draft.

@@ -3,27 +3,24 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-brightgreen.svg)](https://opensource.org/licenses/MIT)
 [![VS Code](https://img.shields.io/badge/VS%20Code-1.110%2B-007ACC.svg?logo=visualstudiocode)](https://code.visualstudio.com/)
 
-A visual VS Code wrapper around the [Pi coding agent](https://pi.dev/) — built as a friendly UI for non-engineers and as a smooth landing pad for anyone moving over from Claude Code who wants the same familiar ergonomics, extra quality-of-life features, and the freedom to use any AI model behind the scenes.
+Use the [Pi coding agent](https://pi.dev/) in ordinary VS Code editor tabs. Bring an API key or sign in with a supported subscription, attach files and images to your prompts, and review or undo the agent's edits without leaving the editor. If you already use Claude Code, Pi Code can pick up your project's compatible rules, skills, and commands.
 
 ![Pi Code in action — chat panel as an editor tab, with launcher sidebar, ToDo list, inline tool calls and diffs](https://raw.githubusercontent.com/Avhatar/pi-vscode-extension-avr/main/media/screenshots/screenshot1.png)
 
 ## What's new
 
-**0.73.0 — new models, clearer costs, and more reliable chats.**
+**0.75.0 — drag files into chat, try new models, and see more accurate context costs.**
 
-- Use **GPT-6 Astra** with an OpenAI API key or ChatGPT subscription, and **DeepSeek V4.1 Flash** with images and tools.
-- Use your account's **full Codex context allowance** and see a yellow warning when a model enters a more expensive long-context tier.
-- Get **peak-aware DeepSeek spend estimates** that include child agents and compaction, faster startup, and follow-up messages that stay queued during context compaction instead of being lost.
-- Keep cache, thinking, account usage, attachments, and context visible in a compact, collapsible details bar that wraps instead of hiding information.
+- Drop files and images anywhere in the chat panel. They stay in your draft until you send it.
+- Pick **GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, or Claude Fable 5.2** when available through your provider.
+- Use your **ChatGPT account's Codex context allowance** without a false surcharge warning. With a direct OpenAI API key, the context picker still defaults to the cheaper window and offers up to 1,050,000 tokens on the new GPT models.
 
-Open the **Changelog** tab or type `/changelog` in chat for all changes since
-**0.72.0**. Each entry covers changes since the release directly below it;
-if you skipped several releases, read those entries too.
+Open the **Changelog** tab or type `/changelog` in chat for all changes since **0.74.0**, including the new prompt-cache warming default and how to opt out.
 
 ## Why Pi Code?
 
 - **Claude Code-style ergonomics.** Chats are normal editor tabs — split, drag into another editor group, move into a separate window, restore across `Reload Window`. Multiple chats run in parallel, each with its own history, file changes, and checkpoints.
-- **Bring your own model.** Works with the major AI providers via API key, or sign in with your existing subscription — no separate setup, no second invoice.
+- **Bring your own model.** Connect a supported provider with an API key or sign in with a supported subscription.
 - **Web access and MCP servers out of the box.** Web search, page/PDF/YouTube fetch, and any MCP server you declare in `.mcp.json` work immediately after install. No CLI step — bundled extensions load from the VSIX without a global install step. Optionally import your Claude Code MCP servers with one checkbox.
 - **Plan-before-execute.** Optional Plan Mode gives the agent persistent guidance to study change-heavy tasks, present a plan, and wait for your approval before executing — while answering simple questions directly.
 - **Semantic code navigation.** Opt-in Language Server tools let the agent ask your existing language extension (C#, rust-analyzer, Pylance, TypeScript, gopls, clangd) for references, definitions, implementations, call hierarchy, and workspace symbols instead of guessing from grep.
@@ -64,8 +61,8 @@ Watch the agent reason in real time with collapsible thinking blocks. Cycle thro
 ### Per-turn and cumulative timing
 Each assistant message footer shows the elapsed wall-clock time for that turn plus the cumulative active time across the chat (idle gaps excluded), alongside token usage. Completed tool calls carry their own duration, and each finished turn expands into a per-tool breakdown with call counts and totals. When a turn delegated work, the breakdown is split into four sections — orchestrator tools only, subagent tools only, the combined total, and per-run subagent time with its outcome — plus derived rows for model wait, child startup, context compaction, and time children spent queued for a concurrency slot.
 
-### Image attachments
-Paste, drop, or pick images via the paperclip button. Previews stay in chat history; image-capable models receive them inline. Switching an image-bearing chat to a model without image support is safe — those images are replaced with a short placeholder for the requests that model sends, and the originals return once an image-capable model is selected again.
+### File and image attachments
+Drop individual files or images from your OS file manager anywhere in the chat panel to add them to your draft without sending it. You can also paste images or use the paperclip. Supported text files are included as text; supported binary files such as PDFs are included by name only. Send drafts with attachments when the agent is idle. Image previews stay in history; switching to a text-only model substitutes placeholders for those images until you switch back.
 
 ### Workspace `@` file mentions
 Type `@` to fuzzy-match files in your workspace. Mentions are highlighted in the input and sent to the agent as path references it can choose to inspect.
@@ -93,13 +90,13 @@ Each chat has its own persistent task list the agent manages via a built-in `tod
 When using a Codex model with a ChatGPT subscription, the chat footer shows percent-used in the 5-hour and weekly windows, plus a per-turn delta on each assistant message.
 
 ### Context usage and pricing warnings
-The chat footer shows token usage and the selected model's context window. Its context chip turns yellow above the model's more expensive long-context threshold, with a tooltip naming the threshold and suggesting `/compact` to reduce context. The warning follows the model's price table, not a fixed token count. GPT-6 Astra on Codex has no long-context multiplier and does not show that warning; its direct OpenAI API tier still applies.
+The chat footer shows token usage and the selected model's context window. For models with a higher long-context rate, the context chip lets you switch from the cheaper window to the full limit and turns yellow above the pricing threshold. The tooltip names the threshold and suggests `/compact` to reduce context. Codex with ChatGPT sign-in uses your account's limits when available, without the copied direct OpenAI API surcharge.
 
 ### DeepSeek balance and spend
 DeepSeek chats show the remaining USD balance, last-turn cost, and today's Pi Code spend. Last-turn and daily estimates use the corrected Flash and V4 Pro prices, including double peak-hour rates at 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. Daily spend includes parent turns, child-agent invocations, and context compactions; resumed, failed, and cancelled child runs contribute only the cost incurred during that invocation. The rate is chosen at turn start, so a turn spanning a pricing boundary can differ from the provider's per-request bill. The cumulative session cost remains the SDK's base-rate total.
 
 ### Prompt cache retention controls
-A `cache: …` chip in the footer chooses `short` / `long` / provider-aware `auto` so cached prefixes are kept around exactly as long as you need them.
+The `cache: …` chip selects the requested retention where the provider supports it and shows an estimated lifetime where available. Separately, Pi can make billable background requests to keep eligible caches warm for up to 30 minutes. Use the global Pi `cacheWarming` setting to change or disable that behavior.
 
 ### Windows turn-completion notifications
 Two opt-in toggles in the launcher sidebar, both off by default: **Show Popup** displays a native toast outside VS Code when an agent turn finishes, and **Play Sound** plays the standard Windows notification sound. Both use PowerShell and are currently Windows-only; non-Windows platforms log a notice instead.
@@ -140,9 +137,9 @@ Full prewarm uses extra memory and may fetch model metadata even in windows wher
 
 **Subscription (OAuth login):** Anthropic Claude Pro/Max, ChatGPT Plus/Pro/Codex, GitHub Copilot, Google Gemini CLI, Google Antigravity.
 
-**GPT-6 Astra** is available through both an OpenAI API key and a ChatGPT subscription via Codex. Direct OpenAI API context windows for GPT-5.4, GPT-5.5, GPT-5.6, and Astra are 1,050,000 tokens. Codex uses the maximum context returned by your own account's catalog, rather than assuming the same allowance for every plan.
+The model picker lists models available through your connected providers. **GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra** are available through OpenAI and Codex, and **Claude Fable 5.2** is available through Anthropic, subject to provider access.
 
-**DeepSeek V4.1 Flash** supports images and tools and appears even when absent from the bundled catalog. Older Flash names routed to it receive matching image support and prices; V4 Pro keeps its own text-only capabilities and corrected prices. These compatibility corrections retire when the bundled catalog includes V4.1 Flash.
+**DeepSeek V4.1 Flash** supports images and tools; **DeepSeek V4 Pro** is available for text and tools.
 
 ## Keyboard Shortcuts
 

@@ -1,8 +1,8 @@
 {
   "name": "pi-code",
   "displayName": "Pi Code",
-  "description": "Multi-model AI coding in editor tabs: subagents, Plan Mode, diffs and rollback, context and cost insights, web/MCP tools, Claude compatibility",
-  "version": "0.74.0",
+  "description": "AI coding in VS Code tabs with your choice of models, drag-and-drop attachments, subagents, Plan Mode, inline diffs, and rollback.",
+  "version": "0.76.0",
   "publisher": "Avhatar",
   "license": "MIT",
   "icon": "media/icons/piIcon1.png",

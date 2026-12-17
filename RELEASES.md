@@ -24,6 +24,41 @@ separate entries. Contributors can find the full per-build history in
 
 ---
 
+## 0.76.0 — 2026-12-17
+
+*Everything new since 0.75.0.*
+
+### Added
+
+- **GPT-6.3 Astra** is now in the model picker for OpenAI and Codex accounts with access. You can attach images and choose a thinking level from Low to Max. With an OpenAI API key, the context window defaults to 272,000 tokens. Use the context indicator in the chat footer to raise it to 1,050,000 tokens. Higher API rates apply above 272,000 input tokens.
+
+### Fixed
+
+- **Codex now picks up account limits for newer GPT models.** Pi Code refreshes older model lists and uses the maximum context window your ChatGPT account reports. If two models have the same maximum, the number in the footer stays the same when you switch.
+- **The context selector respects updated OpenAI limits.** When the catalog replaces a model entry with a different context limit, the footer no longer offers the previous entry's window options.
+
+---
+
+## 0.75.0 — 2026-12-02
+
+*Everything new since 0.74.0.*
+
+### Added
+
+- **Drop files and images anywhere in a chat.** The panel highlights the drop area and adds supported files to your draft without sending it. Drop individual files from your OS file manager; folders and VS Code Explorer drags that only supply links are not supported.
+- **New models in the picker.** Pi SDK 1.7.0 adds GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra through OpenAI and Codex, plus Claude Fable 5.2 through Anthropic. All four support image input when available through your provider.
+
+### Changed
+
+- **Eligible prompt caches can stay warm between turns.** Pi can refresh them for up to 30 minutes when it expects the refresh to save money. These background requests can be billable. In your global Pi settings, set `cacheWarming` to `streaming` to warm caches only during a run, or `off` to disable warming.
+
+### Fixed
+
+- **Codex no longer shows a false long-context surcharge.** With ChatGPT sign-in, affected Codex models use the context limit reported by your account when available, without the direct OpenAI API's extra rate above 272,000 tokens inflating cost estimates or triggering a warning. Longer prompts still count toward your plan's usage.
+- **The direct OpenAI API context selector offers up to 1,050,000 tokens** on GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra. The cheaper 272,000-token window remains the default; the higher rate still applies above that threshold.
+
+---
+
 ## 0.74.0 — 2026-10-24
 
 *Everything new since 0.73.0.*

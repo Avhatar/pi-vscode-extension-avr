@@ -7,8 +7,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-17
+
+### Added
+- You can now select GPT-6.3 Astra through OpenAI or Codex if your account has access. It accepts images and supports thinking levels from Low to Max. With an OpenAI API key, the context window defaults to 272,000 tokens and can be raised to 1,050,000 at higher long-context rates.
+
+### Fixed
+- Codex now refreshes older model lists so newer GPT models can use the full context window reported by your ChatGPT account instead of falling back to a smaller default.
+- When the OpenAI catalog updates a model's context limit, the footer no longer carries over the previous entry's window options.
+
+## [0.75.0] - 2026-12-02
+
 ### Added
 - GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, and Claude Fable 5.2 are available through the updated Pi SDK 1.7.0 catalog, with model-specific image and thinking support; DeepSeek V4.1 Flash and V4 Pro remain available under their existing names.
+- Drop files and images anywhere in the chat panel to add them to your draft without sending it. The panel highlights as you drag and reports unsupported files.
 
 ### Changed
 - Pi now defaults to keeping eligible prompt caches warm between turns for up to 30 minutes when it expects the refresh to pay for itself. This can make billable background requests; an explicit global Pi `cacheWarming` setting still takes precedence (`streaming` retains the previous behavior, and `off` disables warming).
@@ -16,6 +28,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Extension integration checks now launch a separate VS Code test host, await extension activation, and propagate actual test failures instead of reporting success without executing the suite.
 - The context selector now offers the documented 1,050,000-token direct-API ceiling for GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra while keeping the cheaper 272,000-token window as the default and leaving Codex limits account-specific.
+- Codex chats signed in through ChatGPT now use their available context window without a false long-context surcharge warning or inflated cost estimate above 272,000 tokens. The warning still applies when using a direct OpenAI API key.
 
 ## [0.74.0] - 2026-10-24
 
