@@ -1,6 +1,11 @@
-import { beforeEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { getTestModelRuntime, initTestInfra } from '../../setup';
+import type { Usage } from '@earendil-works/pi-ai';
+import { calculateCost } from '@earendil-works/pi-ai/models';
+import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
+import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { higherRateAboveTokens, isContextUsageEstimated } from '../../../pi/context-usage';
+import { higherRateContextNotice } from '../../../webview/context-usage-chip';
+import { contextWindowChoice } from '../../../shared/context-window';
 import {
     applyCodexCatalogMetadata,
     applyCodexLongContextExemptions,
@@ -53,7 +58,7 @@ describe('provider model metadata', () => {
         expect(models[1].contextWindow).toBe(272_000);
     });
 
-    it.each(['gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol'])(
+    it.each(['gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'])(
         'offers the documented direct-API ceiling for %s without changing Codex or newer metadata',
         (id) => {
             const newer = tieredModel('openai', id, 500_000);
@@ -171,14 +176,18 @@ describe('provider model metadata', () => {
         expect(applyCodexLongContextExemptions({ getModels: () => models } as any)).toBe(0);
     });
 
-    it('leaves a Codex Astra entry alone when its catalog quotes other prices', () => {
-        const models = [{
-            ...codexAstra(),
-            cost: { ...codexAstra().cost, input: 11 },
-        }];
+    it('leaves unrelated Codex tiers intact, even at the same threshold', () => {
+        const astra = codexAstra();
+        const unrelatedTiers = [
+            { ...astra.cost.tiers[0], output: 70 },
+            { ...astra.cost.tiers[0], cacheWrite: 20 },
+            { ...astra.cost.tiers[0], inputTokensAbove: 600_000 },
+        ];
+        astra.cost.tiers.push(...unrelatedTiers);
 
-        expect(applyCodexLongContextExemptions({ getModels: () => models } as any)).toBe(0);
-        expect((models[0] as any).cost.tiers).toHaveLength(1);
+        expect(applyCodexLongContextExemptions({ getModels: () => [astra] } as any)).toBe(1);
+        expect(astra.cost.tiers).toEqual(unrelatedTiers);
+        expect(applyCodexLongContextExemptions({ getModels: () => [astra] } as any)).toBe(0);
     });
 
     it('fetches Codex metadata with the current account credentials', async () => {
@@ -204,7 +213,7 @@ describe('provider model metadata', () => {
             fetchImpl as any,
         )).toBe(1);
         expect(models[0].contextWindow).toBe(272_000);
-        expect(String(fetchImpl.mock.calls[0][0])).toContain('/backend-api/codex/models?client_version=0.153.0');
+        expect(String(fetchImpl.mock.calls[0][0])).toContain('/backend-api/codex/models?client_version=0.177.1');
         expect(fetchImpl.mock.calls[0][1].headers['chatgpt-account-id']).toBe('account-123');
     });
 
@@ -218,7 +227,7 @@ describe('provider model metadata', () => {
             'https://api.openai.com/auth': { chatgpt_account_id: 'account-cache' },
         });
         const fetchImpl = vi.fn();
-        setCachedCodexCatalog('account-cache', [{ slug: 'gpt-5.6-sol', contextWindow: 272_000 }], '0.153.0');
+        setCachedCodexCatalog('account-cache', [{ slug: 'gpt-5.6-sol', contextWindow: 272_000 }], '0.177.1');
         const models = [model('openai-codex', 'gpt-5.6-sol', 372_000)];
         const runtime = {
             getModels: () => models,
@@ -242,7 +251,7 @@ describe('provider model metadata', () => {
             models: [{ slug: 'gpt-5.6-sol', context_window: 300_000 }],
         }), { status: 200, headers: { 'content-type': 'application/json' } }));
         // Seed a very old entry so the freshness check treats it as stale.
-        setCachedCodexCatalog('account-stale', [{ slug: 'gpt-5.6-sol', contextWindow: 272_000 }], '0.153.0');
+        setCachedCodexCatalog('account-stale', [{ slug: 'gpt-5.6-sol', contextWindow: 272_000 }], '0.177.1');
         const seeded = getCachedCodexCatalog('account-stale');
         if (seeded) seeded.capturedAt = Date.now() - (48 * 60 * 60_000);
         const models = [model('openai-codex', 'gpt-5.6-sol', 372_000)];
@@ -275,14 +284,14 @@ describe('provider model metadata', () => {
         });
         const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({
             models: [{
-                slug: 'gpt-6-astra',
+                slug: 'gpt-6.3-astra',
                 context_window: 272_000,
                 max_context_window: 872_000,
             }],
         }), { status: 200, headers: { 'content-type': 'application/json' } }));
-        // A fresh entry, but fetched before Astra became visible at 0.153.0.
-        setCachedCodexCatalog('account-versioned', [{ slug: 'gpt-5.6-sol', contextWindow: 272_000 }], '0.144.0');
-        const models = [model('openai-codex', 'gpt-6-astra', 272_000)];
+        // A fresh entry without the new Astra is still invalid at the new client version.
+        setCachedCodexCatalog('account-versioned', [{ slug: 'gpt-6-astra', contextWindow: 272_000 }], '0.153.0');
+        const models = [tieredModel('openai-codex', 'gpt-6.3-astra', 272_000)];
         const runtime = {
             getModels: () => models,
             getAuth: vi.fn().mockResolvedValue({ auth: { apiKey: token } }),
@@ -292,7 +301,7 @@ describe('provider model metadata', () => {
 
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         expect(models[0].contextWindow).toBe(872_000);
-        expect(getCachedCodexCatalog('account-versioned')?.clientVersion).toBe('0.153.0');
+        expect(getCachedCodexCatalog('account-versioned')?.clientVersion).toBe('0.177.1');
     });
 });
 
@@ -353,44 +362,56 @@ describe('context usage estimation marker', () => {
 });
 
 describe('Codex long-context exemption against the bundled SDK catalog', () => {
-    beforeAll(async () => {
-        await initTestInfra();
+    beforeEach(() => {
+        _resetCodexCatalogCacheForTests();
+        resetContextWindowRegistry();
     });
 
-    it('still matches the published figures the exemption is guarded on', () => {
-        const astra: any = getTestModelRuntime().getModel('openai-codex', 'gpt-6-astra');
-        expect(astra).toBeDefined();
+    it('uses the account window and base rates for Sol in Codex while retaining the API warning', async () => {
+        const id = 'gpt-6.2-sol';
+        const codexEntry = openaiCodexProvider().getModels().find(entry => entry.id === id)!;
+        const apiEntry = openaiProvider().getModels().find(entry => entry.id === id)!;
+        const codex = { ...codexEntry, cost: { ...codexEntry.cost } };
+        const api = { ...apiEntry, cost: { ...apiEntry.cost } };
+        const token = jwt({ 'https://api.openai.com/auth': { chatgpt_account_id: 'account-sol' } });
+        setCachedCodexCatalog('account-sol', [{ slug: id, contextWindow: 500_000 }], '0.177.1');
+        const runtime = { getModels: () => [codex, api], getAuth: vi.fn().mockResolvedValue({ auth: { apiKey: token } }) };
+        const fetchImpl = vi.fn();
 
-        // The exemption fires only on these exact numbers, so a catalog that
-        // reprices Astra silently skips it. Re-check OpenAI's Work and Codex
-        // rate card before widening either expectation.
-        expect(astra.cost).toMatchObject({ input: 10, output: 50, cacheRead: 1 });
-        expect(astra.cost.tiers).toEqual([
-            expect.objectContaining({ inputTokensAbove: 272_000, input: 20, output: 75, cacheRead: 2 }),
-        ]);
+        await refreshModelMetadata(runtime as any, undefined, fetchImpl);
 
-        // Applying it to a copy leaves the shared runtime untouched.
-        const copy = { provider: 'openai-codex', id: 'gpt-6-astra', cost: { ...astra.cost, tiers: [...astra.cost.tiers] } };
-        expect(applyCodexLongContextExemptions({ getModels: () => [copy] } as any)).toBe(1);
-        expect(copy.cost.tiers).toEqual([]);
-        expect(higherRateAboveTokens(copy)).toBeUndefined();
+        const tokens = 300_000;
+        const budget = (entry: typeof codex | typeof api) => ({
+            tokens,
+            contextWindow: entry.contextWindow,
+            percent: tokens / entry.contextWindow * 100,
+            higherRateAboveTokens: higherRateAboveTokens(entry),
+        });
+        expect(fetchImpl).not.toHaveBeenCalled();
+        expect(higherRateContextNotice(budget(codex), String)).toBeUndefined();
+        expect(codex.contextWindow).toBe(500_000);
+        expect(contextWindowChoice(contextWindowTiersFor(codex)!)).toBeUndefined();
+        expect(higherRateContextNotice(budget(api), String)?.aboveTokens).toBe(272_000);
+        expect(contextWindowChoice(contextWindowTiersFor(api)!)).toEqual({ standard: 272_000, max: 1_050_000 });
+
+        const usage: Usage = {
+            input: 200_000, cacheRead: 100_000, cacheWrite: 0, output: 10_000, totalTokens: 310_000,
+            cost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 },
+        };
+        expect(calculateCost(codex, usage).total).toBeCloseTo(0.51);
+        expect(calculateCost(api, usage).total).toBeCloseTo(0.97);
     });
 
-    it('rewrites the real runtime model in place and is idempotent', () => {
-        const runtime = getTestModelRuntime();
-        const astra: any = runtime.getModel('openai-codex', 'gpt-6-astra');
-        const tiers = [...astra.cost.tiers];
-
-        try {
-            expect(applyCodexLongContextExemptions(runtime)).toBe(1);
-            expect(runtime.getModel('openai-codex', 'gpt-6-astra')!.cost.tiers).toEqual([]);
-            expect(higherRateAboveTokens(runtime.getModel('openai-codex', 'gpt-6-astra'))).toBeUndefined();
-            expect(applyCodexLongContextExemptions(runtime)).toBe(0);
-        } finally {
-            // The runtime is shared across this file's tests.
-            astra.cost.tiers = tiers;
-        }
-    });
+    it.each(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-5.6-luna'])(
+        'removes the API surcharge for %s in Codex independent of its base rates',
+        id => {
+            const entry = openaiCodexProvider().getModels().find(model => model.id === id)!;
+            const copy = { ...entry, cost: { ...entry.cost } };
+            expect(applyCodexLongContextExemptions({ getModels: () => [copy] })).toBe(1);
+            expect(higherRateAboveTokens(copy)).toBeUndefined();
+            expect(applyCodexLongContextExemptions({ getModels: () => [copy] })).toBe(0);
+        },
+    );
 });
 
 describe('selectable context windows', () => {
@@ -412,7 +433,7 @@ describe('selectable context windows', () => {
         });
     });
 
-    it('defaults a Codex model to the conservative catalog window', () => {
+    it('defaults a Codex model to the conservative catalog window if a price tier applies', () => {
         const models = [tieredModel('openai-codex', 'gpt-5.6-sol', 272_000)];
         const runtime = { getModels: () => models } as any;
 

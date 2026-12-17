@@ -1,4 +1,5 @@
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import type { ModelCost, ModelCostTier } from '@earendil-works/pi-ai';
 import {
     DEFAULT_CONTEXT_WINDOW_MODE,
     selectContextWindow,
@@ -13,16 +14,14 @@ import {
 import { higherRateAboveTokens } from './context-usage';
 
 const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
-// GPT-6 Astra declares `minimal_client_version: 0.153.0`, so any lower value
-// hides it from the response entirely and the account catalog silently stops
-// correcting it — it then keeps the bundled 272K window. Verified against the
-// live endpoint: 0.144.0 returns seven models without Astra, 0.153.0 and newer
-// return eight with identical metadata for the others. This value is used only
-// to select compatible server catalog entries; Pi Code does not emulate Codex CLI.
-const CODEX_MODELS_CLIENT_VERSION = '0.153.0';
+// Older client versions can omit newly released models from the account catalog.
+// Request a Codex CLI version that supports GPT-6.3 Astra so its account-specific
+// context limits can be applied. This version is used only for catalog metadata.
+// https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex
+const CODEX_MODELS_CLIENT_VERSION = '0.177.1';
 const GPT_54_MODEL_IDS = ['gpt-5.4', 'gpt-5.5'] as const;
 const GPT_56_MODEL_IDS = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'] as const;
-const GPT_6_MODEL_IDS = ['gpt-6-astra', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol'] as const;
+const GPT_6_MODEL_IDS = ['gpt-6-astra', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'] as const;
 
 export type ModelMetadataLog = (message: string) => void;
 
@@ -40,34 +39,15 @@ type ContextWindowOverride = {
     correctedValue: number;
 };
 
-type CodexCostRates = {
-    input: number;
-    output: number;
-    cacheRead: number;
-};
-
-type CodexLongContextExemption = {
-    modelId: string;
-    baseCost: CodexCostRates;
-    longContextCost: CodexCostRates;
-};
-
-/** The mutable slice of a runtime model's cost table this module rewrites. */
-type MutableModelCost = CodexCostRates & {
-    cacheWrite: number;
-    tiers?: (CodexCostRates & { inputTokensAbove: number; cacheWrite: number })[];
-};
-
 /**
  * The OpenAI Models API does not currently return context-window metadata.
  * Use the published direct-API limit while still allowing newer SDK metadata
  * and explicit values that differ from the known conservative default.
  *
  * Only the direct `openai` provider is corrected here. The bundled
- * `openai-codex` catalog lists every model at the same conservative 272K, but
- * those windows are plan-specific and are refreshed from the authenticated
- * Codex catalog by `applyCodexCatalogMetadata`, so hardcoding a documented
- * value for them would overwrite account truth with a guess.
+ * `openai-codex` catalog's defaults are refreshed from the authenticated
+ * account catalog by `applyCodexCatalogMetadata`; hardcoding an API value for
+ * them would overwrite the account's limits.
  */
 const DOCUMENTED_API_OVERRIDES: readonly ContextWindowOverride[] = [
     {
@@ -109,6 +89,7 @@ const catalogRequests = new Map<string, Promise<CodexCatalogModel[]>>();
  * object because the SDK's `Model` type owns that shape.
  */
 const contextWindowRegistry = new Map<string, { base: number; ceiling: number }>();
+let documentedApiBaselines = new WeakMap<object, number>();
 
 /**
  * The window every registered model is currently set to. Process-wide on
@@ -193,6 +174,7 @@ export function applyContextWindowMode(
 /** Reset process-wide catalog state. Exported for tests only. */
 export function resetContextWindowRegistry(): void {
     contextWindowRegistry.clear();
+    documentedApiBaselines = new WeakMap();
     activeContextWindowMode = DEFAULT_CONTEXT_WINDOW_MODE;
 }
 
@@ -313,19 +295,19 @@ export function applyDocumentedApiMetadata(
 ): number {
     let corrected = 0;
     for (const model of runtime.getModels()) {
-        // Once this model is registered, `contextWindow` is our own output
-        // rather than the catalog's input, so the "still the documented
-        // upstream value" guard has to compare against what the catalog first
-        // reported. Otherwise re-running this pass after the user picked a
-        // window would either miss the model or overwrite their choice.
-        const upstreamValue = contextWindowRegistry.get(modelKey(model))?.base ?? model.contextWindow;
         const override = DOCUMENTED_API_OVERRIDES.find(candidate =>
-            candidate.provider === model.provider
-            && candidate.modelIds.includes(model.id)
-            && candidate.upstreamValue === upstreamValue,
+            candidate.provider === model.provider && candidate.modelIds.includes(model.id),
         );
         if (!override) continue;
-        if (registerContextWindow(model, override.upstreamValue, override.correctedValue)) {
+        // Reuse the original window only for the same catalog object. A fresh
+        // entry can replace the fallback under the same ID with different limits.
+        const upstreamValue = documentedApiBaselines.get(model) ?? model.contextWindow;
+        if (override.upstreamValue !== upstreamValue) {
+            contextWindowRegistry.delete(modelKey(model));
+            continue;
+        }
+        documentedApiBaselines.set(model, upstreamValue);
+        if (registerContextWindow(model, upstreamValue, override.correctedValue)) {
             corrected += 1;
         }
     }
@@ -339,9 +321,8 @@ export function applyDocumentedApiMetadata(
  * `max_context_window` is the ceiling the same account may use: the upstream
  * Codex client reads the first by default and clamps an explicit
  * `model_context_window` to the second. Pi Code records both and applies the
- * one the user selected — the ceiling is what makes a large-context model
- * usable at all, but reaching it crosses into the pricier long-context tier,
- * so the conservative window is the default.
+ * ceiling unless reaching it crosses into a provider pricing tier, in which
+ * case the choice between windows follows the user's preference.
  */
 export function applyCodexCatalogMetadata(
     runtime: Pick<ModelRuntime, 'getModels'>,
@@ -363,63 +344,40 @@ export function applyCodexCatalogMetadata(
 }
 
 /**
- * OpenAI's rate card carves GPT-6 Astra out of the long-context multiplier
- * inside Codex: "GPT-6 Astra usage in Codex does not incur additional
- * long-context multipliers above 272K input tokens", while the same model on
- * the direct API — and every other Codex model — still pays 2x input and 1.5x
- * output above that threshold. The bundled catalog expresses the multiplier as
- * a `cost.tiers` entry, so the exemption has to remove it: Pi Code would
- * otherwise overstate Astra's Codex cost and, worse, warn about a pricier
- * window Codex does not charge for.
- *
- * As in `DOCUMENTED_API_OVERRIDES`, a correction applies only to the exact
- * published figures — a catalog quoting anything else knows more than this
- * constant does, and rewriting its tier would replace fresher data with a guess.
+ * The 272K API surcharge does not apply to Codex when signed in with ChatGPT
+ * (the bundled `openai-codex` provider). Strip the copied tier so both SDK
+ * cost estimates and the context chip use the correct rates. Leave direct
+ * `openai` models and any tiers with different rates or thresholds unchanged.
+ * https://help.openai.com/en/articles/20001415-chatgpt-rate-card-enterprise-token-based-pricing
  */
-const CODEX_LONG_CONTEXT_EXEMPTIONS: readonly CodexLongContextExemption[] = [
-    {
-        modelId: 'gpt-6-astra',
-        baseCost: { input: 10, cacheRead: 1, output: 50 },
-        longContextCost: { input: 20, cacheRead: 2, output: 75 },
-    },
-];
-
-/** The Codex long-context threshold the exempted tiers above are keyed on. */
-const CODEX_LONG_CONTEXT_THRESHOLD = 272_000;
-
-/** Remove the long-context tier OpenAI does not charge inside Codex. */
 export function applyCodexLongContextExemptions(
     runtime: Pick<ModelRuntime, 'getModels'>,
 ): number {
     let corrected = 0;
     for (const model of runtime.getModels()) {
         if (model.provider !== 'openai-codex') continue;
-        const exemption = CODEX_LONG_CONTEXT_EXEMPTIONS.find(candidate => candidate.modelId === model.id);
-        if (!exemption) continue;
-        const cost = model.cost as MutableModelCost | undefined;
-        if (!cost || !isExemptLongContextCost(cost, exemption)) continue;
-        cost.tiers = cost.tiers!.filter(tier => tier.inputTokensAbove !== CODEX_LONG_CONTEXT_THRESHOLD);
-        // Removing the tier removes the reason to hold this model to the
-        // smaller window, so re-resolve it here instead of relying on this pass
-        // running before the model is registered.
+        const cost = model.cost;
+        const previous = cost?.tiers;
+        if (!previous?.length) continue;
+        const tiers = previous.filter(tier => !isApiLongContextSurcharge(cost, tier));
+        if (tiers.length === previous.length) continue;
+        cost.tiers = tiers;
+        // Re-resolve in case the account window was registered before pricing.
         applyActiveContextWindow(model);
         corrected += 1;
     }
     return corrected;
 }
 
-function isExemptLongContextCost(cost: MutableModelCost, exemption: CodexLongContextExemption): boolean {
-    if (cost.input !== exemption.baseCost.input
-        || cost.output !== exemption.baseCost.output
-        || cost.cacheRead !== exemption.baseCost.cacheRead) {
-        return false;
-    }
-    return !!cost.tiers?.some(tier =>
-        tier.inputTokensAbove === CODEX_LONG_CONTEXT_THRESHOLD
-        && tier.input === exemption.longContextCost.input
-        && tier.output === exemption.longContextCost.output
-        && tier.cacheRead === exemption.longContextCost.cacheRead,
-    );
+function isApiLongContextSurcharge(cost: ModelCost, tier: ModelCostTier): boolean {
+    // Allow floating-point rounding (e.g. 1.2 * 1.5 versus a quoted 1.8).
+    const matches = (rate: number, expected: number) =>
+        Math.abs(rate - expected) <= Math.abs(expected) * Number.EPSILON;
+    return tier.inputTokensAbove === 272_000
+        && matches(tier.input, cost.input * 2)
+        && matches(tier.cacheRead, cost.cacheRead * 2)
+        && matches(tier.cacheWrite, cost.cacheWrite * 2)
+        && matches(tier.output, cost.output * 1.5);
 }
 
 /** Parse only catalog fields that affect context accounting. */

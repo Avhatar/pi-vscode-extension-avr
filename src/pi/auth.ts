@@ -1,6 +1,7 @@
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { SecretStore } from '../core/ports/session-platform';
 import { TypedEventEmitter } from '../shared/typed-event';
+import { registerAstraCatalogFallback } from './providers/astra';
 
 const API_KEY_PREFIX = 'pi-code.apiKey.';
 
@@ -80,15 +81,14 @@ export async function getProviderAccessToken(providerId: string): Promise<string
 
 async function createModelRuntime(): Promise<ModelRuntime> {
     const { ModelRuntime: Runtime } = await import('@earendil-works/pi-coding-agent');
-    // `create()` is the only catalog refresh here that can reach the network:
-    // `setRuntimeApiKey` and `removeRuntimeApiKey` scope their own refresh to
-    // the affected provider with `allowNetwork: false` hardcoded. Create this
-    // app-owned runtime in offline-catalog mode anyway so bring-up never
-    // blocks on a provider or OAuth network refresh.
+    // Keep catalog initialization offline. The Astra fallback owns the first
+    // refresh so it can observe whether the SDK recomposes an overridden provider.
     const previousOffline = process.env.PI_OFFLINE;
     process.env.PI_OFFLINE = '1';
     try {
-        return await Runtime.create({ allowModelNetwork: false });
+        const runtime = await Runtime.create({ allowModelNetwork: false, refreshOnCreate: false });
+        await registerAstraCatalogFallback(runtime);
+        return runtime;
     } finally {
         if (previousOffline === undefined) delete process.env.PI_OFFLINE;
         else process.env.PI_OFFLINE = previousOffline;

@@ -12,10 +12,22 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-17 — Temporary GPT-6.3 Astra support
+
+- **Code:** Add GPT-6.3 Astra to the OpenAI and Codex catalogs on Pi SDK 1.7.0 when the SDK or its cached catalog does not already provide it. Offer the direct API context ceiling and refresh Codex account metadata with client version 0.177.1.
+- **Wiki:** `models-and-auth.md` documents the temporary provider decorator, its configuration guard, upstream precedence, startup refresh barrier, and versioned context metadata.
+- **Escalations:** none.
+
 ## 2026-11-28 — Chat-wide native file drop
 
 - **Code:** The chat panel highlights native file drags delivered by VS Code and adds dropped files and images to the draft attachment preview without sending the draft.
 - **Wiki:** `webview-architecture.md` describes the wider drop area, unchanged attachment processing, and the limitation for URI-only Explorer drops.
+- **Escalations:** none.
+
+## 2026-11-28 — Correct long-context pricing for Codex sign-in
+
+- **Code:** Remove the copied API surcharge above 272K input tokens for Codex with ChatGPT sign-in. This fixes the footer warning and SDK cost estimates while retaining account windows and direct-API pricing.
+- **Wiki:** `models-and-auth.md` and its chapter intro document the provider-wide exemption and its effect on context-window selection.
 - **Escalations:** none.
 
 ## 2026-11-28 — Pi SDK 1.7 and current model support
