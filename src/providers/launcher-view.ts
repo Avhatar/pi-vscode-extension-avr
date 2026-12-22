@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import type { LauncherClientMessage, LauncherServerMessage } from '../shared/protocol';
 import { ChatController } from '../controllers/chat-controller';
+import { isAgentClientMessage } from '../shared/protocol-runtime';
 
 /**
  * Sidebar webview view that acts as a launcher: shows recent sessions and
@@ -11,6 +12,7 @@ export class LauncherView implements vscode.WebviewViewProvider, vscode.Disposab
     private static readonly HISTORY_COLLAPSED_KEY = 'pi-code.launcher.historyCollapsed';
     private static readonly NOTIFICATIONS_COLLAPSED_KEY = 'pi-code.launcher.notificationsCollapsed';
     private static readonly TODO_COLLAPSED_KEY = 'pi-code.launcher.todoCollapsed';
+    private static readonly PERSISTENT_COLLAPSED_KEY = 'pi-code.launcher.persistentCollapsed';
     private static readonly SUBAGENTS_COLLAPSED_KEY = 'pi-code.launcher.subagentsCollapsed';
     private static readonly TOOLS_COLLAPSED_KEY = 'pi-code.launcher.toolsCollapsed';
 
@@ -103,6 +105,23 @@ export class LauncherView implements vscode.WebviewViewProvider, vscode.Disposab
                 case 'setNotificationPlaySound':
                     await this._controller.setNotificationPlaySound(msg.enabled);
                     break;
+                case 'setPersistentCollapsed':
+                    await this._globalState.update(LauncherView.PERSISTENT_COLLAPSED_KEY, msg.collapsed);
+                    await this._sendState();
+                    break;
+                case 'persistentMode': {
+                    // A queued click must never start or stop work in a newly focused chat.
+                    if (msg.tabId !== this._controller.activeTabId || !msg.sessionId
+                        || msg.sessionId !== this._controller.activeSession?.session?.sessionId) {
+                        await this._sendState();
+                        break;
+                    }
+                    const command = msg.command;
+                    if (!isAgentClientMessage(command) || command.type !== 'persistentGoalControl') break;
+                    const result = await this._controller.handleMessage(command, msg.tabId);
+                    if (!result.ok) await this._sendState();
+                    break;
+                }
                 case 'setTodoCollapsed':
                     await this._globalState.update(LauncherView.TODO_COLLAPSED_KEY, msg.collapsed);
                     await this._sendState();
@@ -229,6 +248,7 @@ export class LauncherView implements vscode.WebviewViewProvider, vscode.Disposab
                 historyCollapsed: this._globalState.get<boolean>(LauncherView.HISTORY_COLLAPSED_KEY, true),
                 notificationsCollapsed: this._globalState.get<boolean>(LauncherView.NOTIFICATIONS_COLLAPSED_KEY, false),
                 todoCollapsed: this._globalState.get<boolean>(LauncherView.TODO_COLLAPSED_KEY, false),
+                persistentCollapsed: this._globalState.get<boolean>(LauncherView.PERSISTENT_COLLAPSED_KEY, true),
                 subagentsCollapsed: this._globalState.get<boolean>(LauncherView.SUBAGENTS_COLLAPSED_KEY, false),
                 toolsCollapsed: this._globalState.get<boolean>(LauncherView.TOOLS_COLLAPSED_KEY, true),
             },

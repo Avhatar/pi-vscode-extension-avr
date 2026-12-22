@@ -12,6 +12,30 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-22 — Model-aware Persistent Mode visibility
+
+- **Code:** Hide the entire sidebar section for unsupported models and keep the thinking picker in the chat footer only.
+- **Wiki:** Update `launcher-view` and `message-protocol` for conditional visibility and goal-only commands.
+- **Escalations:** none.
+
+## 2026-12-21 — Persistent Mode sidebar
+
+- **Code:** Move goal controls, help and live progress to the launcher. Arm a normal chat message and configure per-session continuation and time limits.
+- **Wiki:** Update `launcher-view` and its intro, `message-protocol`, `chat-command-service`, `session-lifecycle` and `slash-commands-and-skills-menu` for sidebar ownership and branch-local settings.
+- **Escalations:** none.
+
+## 2026-12-21 — Persistent command help
+
+- **Code:** Show inline instructions, an example and stop controls when `/persistent` or `/goal` has no goal text.
+- **Wiki:** Update the draft guidance in `slash-commands-and-skills-menu.md`.
+- **Escalations:** none.
+
+## 2026-12-21 — Bounded persistent goals for GPT
+
+- **Code:** Add local GPT goal commands and controls, explicit completion, bounded SDK continuation and paused branch recovery.
+- **Wiki:** Update `session-lifecycle.md` for tool and settlement ownership, `message-protocol.md` for goal state and controls, and `chat-command-service.md` and `slash-commands-and-skills-menu.md` for validation and invocation.
+- **Escalations:** none.
+
 ## 2026-12-17 — Temporary GPT-6.3 Astra support
 
 - **Code:** Add GPT-6.3 Astra to the OpenAI and Codex catalogs on Pi SDK 1.7.0 when the SDK or its cached catalog does not already provide it. Offer the direct API context ceiling and refresh Codex account metadata with client version 0.177.1.

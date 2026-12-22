@@ -3,7 +3,12 @@ import type {
     AgentServerMessage,
     CacheMode,
     ContextWindowMode,
+    PersistentGoal,
+    PersistentGoalLimits,
+    ImageAttachment,
+    FileAttachment,
 } from '../../shared/agent-protocol';
+import { parsePersistentGoal, PERSISTENT_GOAL_HELP, supportsPersistentGoal } from '../../shared/persistent-goal';
 import type { FileMentionsPort } from '../ports/chat-platform';
 import {
     ChatService,
@@ -14,6 +19,13 @@ import {
 } from './chat-service';
 
 export interface ChatCommandSession {
+    readonly persistentGoal?: PersistentGoal;
+    readonly persistentArmed: boolean;
+    setPersistentArmed(enabled: boolean): void;
+    setPersistentLimits(limits: PersistentGoalLimits): void;
+    controlPersistentGoal(action: 'pause' | 'clear'): Promise<void>;
+    promptPersistentGoal(goal: string, previous: PersistentGoal | undefined, text: string,
+        images?: ImageAttachment[], files?: FileAttachment[], onNoRun?: () => Promise<void>): Promise<void>;
     getModels(): any[];
     getCurrentModel(): any;
     getThinkingLevel(): string | undefined;
@@ -53,6 +65,7 @@ export interface ChatCommandCallbacks {
     getFavorites(): readonly string[];
     handleName(text: string, hasAttachments: boolean, publishState?: boolean): boolean;
     publishState(): void;
+    dispatchNextQueued(): Promise<void>;
     emit(message: AgentServerMessage): void;
     notifyFileHistory(kind: 'restore' | 'redo', fileCount: number): void;
 }
@@ -78,13 +91,85 @@ export function parseNameCommand(text: string): string | undefined | null {
 export class ChatCommandService {
     constructor(private readonly chat: ChatService) {}
 
+    private assertGoalIdle(tab: ChatCommandTab, callbacks: ChatCommandCallbacks): void {
+        if (tab.isStreamingLocal || tab.queuedMessages.length || callbacks.directPrompt.isSessionBusy()) {
+            throw new Error('Persistent mode requires an idle chat with an empty queue.');
+        }
+    }
+
+    private async dispatchGoal(
+        tab: ChatCommandTab, callbacks: ChatCommandCallbacks, goal: string,
+        previous?: PersistentGoal, images?: ImageAttachment[], files?: FileAttachment[], fromSwitch = false,
+    ): Promise<void> {
+        this.assertGoalIdle(tab, callbacks);
+        if (!supportsPersistentGoal(tab.session.getCurrentModel())) throw new Error('Select an OpenAI GPT model first.');
+        // Keep normal plan-mode, file mention, checkpoint and notification handling. Arm only
+        // at actual submission, not while the prompt is being prepared asynchronously.
+        const owner = tab.session.session;
+        const text = fromSwitch ? goal : `${previous ? 'Resume persistent goal' : 'Persistent goal'}: ${goal}`;
+        await this.chat.dispatchDirectPrompt(tab, { text, images, files }, {
+            ...callbacks.directPrompt,
+            prompt: async (prepared, images, files) => {
+                if (tab.session.session !== owner) throw new Error('The chat changed before goal submission.');
+                this.assertGoalIdle(tab, callbacks);
+                if (fromSwitch && !tab.session.persistentArmed) throw new Error('Persistent mode was disabled before submission.');
+                // A handled or rejected input has no agent_settled. Only that case
+                // releases queued prompts here; real runs use the host's event tail.
+                const onNoRun = async () => {
+                    if (tab.session.session !== owner || tab.isStreamingLocal || callbacks.directPrompt.isSessionBusy()) return;
+                    const reserved = this.chat.reserveQueuedDispatch(tab);
+                    callbacks.publishState();
+                    if (reserved) await callbacks.dispatchNextQueued();
+                };
+                const run = tab.session.promptPersistentGoal(goal, previous, prepared, images, files, onNoRun);
+                callbacks.publishState();
+                await run;
+            },
+        });
+    }
+
     async dispatch(
         tab: ChatCommandTab,
         message: AgentClientMessage,
         callbacks: ChatCommandCallbacks,
     ): Promise<ChatCommandOutcome> {
+        if (message.type === 'persistentGoalControl') {
+            if (message.action === 'resume') {
+                const previous = tab.session.persistentGoal;
+                if (previous?.status !== 'paused') throw new Error('No paused goal to resume.');
+                await this.dispatchGoal(tab, callbacks, previous.text, previous);
+            } else {
+                if (message.action === 'limits') {
+                    this.assertGoalIdle(tab, callbacks);
+                    tab.session.setPersistentLimits(message);
+                } else if (message.action === 'arm' || message.action === 'disarm') {
+                    if (message.action === 'arm') this.assertGoalIdle(tab, callbacks);
+                    tab.session.setPersistentArmed(message.action === 'arm');
+                } else {
+                    await tab.session.controlPersistentGoal(message.action);
+                }
+                callbacks.publishState();
+            }
+            return {};
+        }
+        if ('text' in message) {
+            const goal = parsePersistentGoal(message.text);
+            if (goal !== undefined) {
+                if (message.type !== 'prompt') throw new Error('Start a persistent goal in an idle chat.');
+                if (!goal) throw new Error(PERSISTENT_GOAL_HELP);
+                if (tab.session.persistentGoal) throw new Error('Clear the current goal before starting another.');
+                await this.dispatchGoal(tab, callbacks, goal, undefined, message.images, message.files);
+                return {};
+            }
+        }
         switch (message.type) {
             case 'prompt':
+                // Only a direct, ordinary chat message can consume the one-shot switch.
+                // Slash commands, queue dispatch and steering keep their existing semantics.
+                if (tab.session.persistentArmed && message.text.trim() && !message.text.trimStart().startsWith('/')) {
+                    await this.dispatchGoal(tab, callbacks, message.text.trim(), undefined, message.images, message.files, true);
+                    return {};
+                }
                 if (callbacks.handleName(
                     message.text,
                     Boolean(message.images?.length || message.files?.length),

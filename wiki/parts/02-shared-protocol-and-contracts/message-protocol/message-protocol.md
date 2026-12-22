@@ -16,7 +16,7 @@ There is one union of client messages and one union of server messages, and they
 
 Alongside the top-level unions, this file declares surface-specific message trees that ride on the same transport but are addressed to a specific webview:
 
-- **Launcher tree** — `LauncherClientMessage` [protocol.ts:278](../../../../src/shared/protocol.ts#L278) with 31 discriminators (tab / session CRUD, collapsed section state, tool toggles, settings open) and `LauncherServerMessage` [protocol.ts:312](../../../../src/shared/protocol.ts#L312) which publishes a single `launcherState` snapshot ([`LauncherState`](../../../../src/shared/protocol.ts#L229)).
+- **Launcher tree** — `LauncherClientMessage` [protocol.ts:278](../../../../src/shared/protocol.ts#L278) with discriminators for tab / session CRUD, collapsed section state, persistent goals, tool toggles and settings and `LauncherServerMessage` [protocol.ts:312](../../../../src/shared/protocol.ts#L312) which publishes a single `launcherState` snapshot ([`LauncherState`](../../../../src/shared/protocol.ts#L229)).
 - **Settings tree** — `SettingsClientMessage` [protocol.ts:316](../../../../src/shared/protocol.ts#L316) covers get / update / API key / OAuth / skill fetch; `SettingsServerMessage` [protocol.ts:335](../../../../src/shared/protocol.ts#L335) publishes `SettingsData` + skills + OAuth state + errors.
 - **Raw tree** — see [src/shared/raw-protocol.ts](../../../../src/shared/raw-protocol.ts) for `RawClientMessage` / `RawServerMessage`, plus a Settings-panel-scoped `RawModeSettingsClientMessage`.
 - **Control tree** — [src/shared/agent-control-protocol.ts](../../../../src/shared/agent-control-protocol.ts) defines `AgentTabControls`, the portable per-tab bundle carrying `TodoSnapshot`, tool selection, subagent state, and feature toggles.
@@ -37,6 +37,8 @@ The [src/shared/interrupted-turn.ts](../../../../src/shared/interrupted-turn.ts)
 
 **Types — data payloads (agent-protocol.ts):**
 - `SerializedAgentState` — canonical per-tab shape [agent-protocol.ts](../../../../src/shared/agent-protocol.ts) (compact model-context messages, latest full-transcript page, model, tools, streaming/compacting flags, transient provider activity, session metadata, context usage, file changes, cache mode and the selected model's locally estimated prompt-cache lifetime, the selected context-window mode, interrupted-turn marker, controls, pending tools)
+- `PersistentGoal` — optional `SerializedAgentState.persistentGoal` snapshot with text, running/paused status, pause reason, clock, automatic continuation count and fixed thinking level. Start uses a `prompt`; `persistentGoalControl` accepts `arm`, `disarm`, `limits`, `pause`, `resume` or `clear`. Limits must be integers in the supported ranges.
+- `LauncherPersistentMode` — active tab and session IDs, one-shot switch, goal, limits and availability. Omitted for unsupported models. The `persistentMode` command carries those IDs and a validated goal control, never a thinking-level change.
 - `ProviderActivity` — per-tab `waiting | retrying` snapshot with host timestamps, retry attempt/backoff, and a bounded display reason; present only while the SDK still reports the logical run busy [agent-protocol.ts](../../../../src/shared/agent-protocol.ts)
 - `TranscriptItem`, `TranscriptPage` — stable SDK-entry identities, backwards cursor, full-branch turn count, and reset marker for lazy chat-history loading [agent-protocol.ts](../../../../src/shared/agent-protocol.ts)
 - `TabInfo`, `CacheMode`, `CacheEffective`, `PromptCacheStatus` — [agent-protocol.ts](../../../../src/shared/agent-protocol.ts)
@@ -94,7 +96,7 @@ The [src/shared/interrupted-turn.ts](../../../../src/shared/interrupted-turn.ts)
 - [activation-and-registration](../../01-extension-host-substrate/activation-and-registration/activation-and-registration.md) — every registered provider and serializer eventually posts `ServerMessage`s built from these types.
 - [agent-connection-client](../agent-connection-client/agent-connection-client.md) — the client's request and event payloads are members of those unions.
 - [configuration-and-secrets](../../01-extension-host-substrate/configuration-and-secrets/configuration-and-secrets.md) — typed settings messages.
-- [launcher-view](../../06-ui-surfaces-webview/launcher-view/launcher-view.md) — 31 client messages + 1 server message.
+- [launcher-view](../../06-ui-surfaces-webview/launcher-view/launcher-view.md) — launcher commands and snapshot.
 - [platform-ports](../../03-portable-chat-core/platform-ports/platform-ports.md) — `DiffReviewRequest` and `RawSessionSummary` reference message-protocol types.
 - [protocol-runtime](../protocol-runtime/protocol-runtime.md) — schemas are declared against those message types; any drift is caught here at build time.
 - [webview-architecture](../../06-ui-surfaces-webview/webview-architecture/webview-architecture.md) — everything on the wire is a typed union member.

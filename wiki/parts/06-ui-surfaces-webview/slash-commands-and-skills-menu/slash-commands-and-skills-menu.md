@@ -12,7 +12,9 @@ Data lives in [src/webview/main.ts](../../../../src/webview/main.ts):
   - `kind: 'builtin' | 'skill'`
   - `name`, `displayName`, `description`, `insertText`
   - `action?: 'openSettings' | 'newChat' | 'showModelPicker' | 'openKeybindings' | 'openChangelog'` — when set, selection triggers the action instead of inserting text.
-- `BUILTIN_SLASH_COMMANDS` [main.ts:117](../../../../src/webview/main.ts#L117): `/compact`, `/name`, `/model`, `/new`, `/settings`, `/hotkeys`, `/changelog`. Each carries a description and either an `insertText` (for `/compact`, `/name`) or an `action` (for `/new`, `/settings`, `/model`, `/hotkeys`, `/changelog`).
+- `BUILTIN_SLASH_COMMANDS` [main.ts:117](../../../../src/webview/main.ts#L117): `/compact`, `/name`, `/persistent`, `/goal`, `/model`, `/new`, `/settings`, `/hotkeys`, `/changelog`. Each carries a description and either an `insertText` (for `/compact`, `/name`, `/persistent`, `/goal`) or an `action` (for `/new`, `/settings`, `/model`, `/hotkeys`, `/changelog`).
+
+On OpenAI and Codex GPT chats, `/persistent <goal>` and `/goal <goal>` are optional shortcuts to the sidebar's Persistent Mode switch. An empty command keeps the draft intact and points to sidebar help. The chat has no goal row, switch or help block. The sidebar owns all goal controls and status; the host handles validation and execution. Model and thinking controls lock during active work.
 
 Detection [main.ts:4754](../../../../src/webview/main.ts#L4754): a regex `/(^|\s)\/(\S*)$/` runs against the input text truncated to cursor position. On match, `updateSlashMenu()` filters `BUILTIN_SLASH_COMMANDS + skills.map(toItem)` by case-insensitive substring against `name`, `displayName`, `description`; resets `slashMenuIndex` to zero; renders.
 

@@ -21,12 +21,13 @@ import {
     projectLauncherState,
     type ActiveLauncherProjection,
     type LauncherProjectionSession,
+    type PortableLauncherProjection,
 } from '../core/chat/launcher-projection';
+import { supportsPersistentGoal } from '../shared/persistent-goal';
 import { TabRegistry } from '../core/chat/tab-registry';
 import { TabRuntime } from '../core/chat/tab-runtime';
 import type {
     ClientMessage, ServerMessage, TabInfo,
-    LauncherState,
     CacheMode, CacheEffective, LauncherSubagentSnapshot,
     TurnNotificationSettings,
 } from '../shared/protocol';
@@ -210,6 +211,7 @@ export class ChatController implements vscode.Disposable {
     readonly onTabRenamed = this._onTabRenamed.event;
 
     private _onLauncherStateChanged = new vscode.EventEmitter<void>();
+    private _lastGoalControls = '';
     /** Fires when the launcher's view of the world (open tabs, streaming, etc.) changes. */
     readonly onLauncherStateChanged = this._onLauncherStateChanged.event;
 
@@ -479,7 +481,7 @@ export class ChatController implements vscode.Disposable {
     }
 
     /** Build a snapshot of launcher state (panel tabs + recent sessions). */
-    async computeLauncherState(): Promise<Omit<LauncherState, 'historyCollapsed' | 'notificationsCollapsed' | 'todoCollapsed' | 'subagentsCollapsed' | 'toolsCollapsed'>> {
+    async computeLauncherState(): Promise<PortableLauncherProjection> {
         let recentSessions: LauncherProjectionSession[] = [];
         const anySession = this._tabs.values().next().value?.session;
         if (anySession) {
@@ -501,7 +503,18 @@ export class ChatController implements vscode.Disposable {
                     toggleDisabled: false,
                 },
             );
+            const session = activeTab.session;
+            const model = session.getCurrentModel();
+            const sessionId = session.session?.sessionId;
             active = {
+                persistentMode: sessionId ? {
+                    sessionId,
+                    supported: supportsPersistentGoal(model),
+                    busy: session.isStreaming || activeTab.queuedMessages.length > 0,
+                    armed: session.persistentArmed,
+                    limits: session.persistentLimits,
+                    goal: session.persistentGoal,
+                } : undefined,
                 todos: { tasks: todoState.tasks, nextId: todoState.nextId },
                 todoEnabled: this._isTodoEnabledFor(activeTab),
                 planModeEnabled: this._isPlanModeEnabledFor(activeTab),
@@ -1581,6 +1594,19 @@ export class ChatController implements vscode.Disposable {
 
         const state = this._host.getState(targetId);
         if (state) this._postForTab(targetId, { type: 'stateSync', state });
+        if (state && targetId === this._activeTabId) {
+            // Avoid rescanning session history on every stream update. The sidebar
+            // ticks its own clock; refresh only when its controls actually change.
+            const goal = state.persistentGoal;
+            const controls = JSON.stringify([targetId, state.sessionId, state.model,
+                state.isStreaming || state.isCompacting || !!state.queuedMessages?.length,
+                tab.session.persistentArmed, tab.session.persistentLimits, goal?.status,
+                goal?.startedAt, goal?.continuations, goal?.reason, goal?.elapsedMs]);
+            if (controls !== this._lastGoalControls) {
+                this._lastGoalControls = controls;
+                this._onLauncherStateChanged.fire();
+            }
+        }
     }
 
     private _getTabInfos(): TabInfo[] {

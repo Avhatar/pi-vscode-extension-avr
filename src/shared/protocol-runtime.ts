@@ -1,5 +1,6 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
+import { MAX_GOAL_CONTINUATIONS, MAX_GOAL_MINUTES } from './persistent-goal';
 import type {
     AgentClientMessage,
     AgentServerMessage,
@@ -68,6 +69,15 @@ export const AgentClientMessageSchema = Type.Union([
         modelId: Type.String(),
     }, StrictObject),
     Type.Object({ type: Type.Literal('setThinkingLevel'), level: Type.String() }, StrictObject),
+    Type.Object({
+        type: Type.Literal('persistentGoalControl'),
+        action: Type.Union([Type.Literal('arm'), Type.Literal('disarm'), Type.Literal('pause'), Type.Literal('resume'), Type.Literal('clear')]),
+    }, StrictObject),
+    Type.Object({
+        type: Type.Literal('persistentGoalControl'), action: Type.Literal('limits'),
+        maxContinuations: Type.Integer({ minimum: 1, maximum: MAX_GOAL_CONTINUATIONS }),
+        minutes: Type.Integer({ minimum: 1, maximum: MAX_GOAL_MINUTES }),
+    }, StrictObject),
     Type.Object({ type: Type.Literal('newSession') }, StrictObject),
     Type.Object({ type: Type.Literal('loadSession'), sessionPath: Type.String() }, StrictObject),
     Type.Object({ type: Type.Literal('getSessions') }, StrictObject),
@@ -350,6 +360,15 @@ const SerializedAgentStateSchema = Type.Object({
     messages: Type.Array(Type.Unknown()),
     model: Type.Optional(ModelInfoSchema),
     thinkingLevel: Type.Optional(Type.String()),
+    persistentGoal: Type.Optional(Type.Object({
+        text: Type.String(),
+        status: Type.Union([Type.Literal('running'), Type.Literal('paused')]),
+        reason: Type.Optional(Type.String()),
+        continuations: Type.Integer({ minimum: 0 }),
+        startedAt: Type.Optional(Type.Integer({ minimum: 0 })),
+        elapsedMs: Type.Optional(Type.Integer({ minimum: 0 })),
+        thinkingLevel: Type.String(),
+    }, StrictObject)),
     isStreaming: Type.Boolean(),
     isCompacting: Type.Optional(Type.Boolean()),
     streamingMessage: Type.Optional(Type.Unknown()),

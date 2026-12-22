@@ -21,6 +21,21 @@ import {
 } from '../../../shared/protocol-runtime';
 
 describe('chat protocol runtime validation', () => {
+    it('accepts only explicit persistent goal controls', () => {
+        for (const action of ['arm', 'disarm', 'pause', 'resume', 'clear']) {
+            expect(isAgentClientMessage({ type: 'persistentGoalControl', action })).toBe(true);
+        }
+        expect(isAgentClientMessage({ type: 'persistentGoalControl', action: 'start' })).toBe(false);
+    });
+
+    it('bounds persistent goal budgets at the protocol boundary', () => {
+        const limits = { type: 'persistentGoalControl', action: 'limits', maxContinuations: 8, minutes: 30 };
+        expect(isAgentClientMessage(limits)).toBe(true);
+        for (const change of [{ minutes: 0 }, { minutes: 121 }, { maxContinuations: -1 }, { maxContinuations: 33 }, { minutes: 1.5 }]) {
+            expect(isAgentClientMessage({ ...limits, ...change })).toBe(false);
+        }
+    });
+
     it('accepts every current client message variant', () => {
         const messages: ClientMessage[] = [
             { type: 'prompt', text: 'hello', images: undefined, files: undefined },

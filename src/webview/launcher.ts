@@ -1,9 +1,10 @@
 import type {
-    LauncherClientMessage, LauncherServerMessage, LauncherState,
+    LauncherClientMessage, LauncherServerMessage, LauncherState, LauncherPersistentCommand,
     LauncherSessionInfo, TaskInfo, TaskStatus, TodoSnapshot,
     RegisteredToolInfo, ToolSelectionSnapshot, LauncherSubagentRun,
     LauncherSubagentStatus, LauncherSubagentSnapshot,
 } from '../shared/protocol';
+import { MAX_GOAL_CONTINUATIONS, MAX_GOAL_MINUTES, PERSISTENT_GOAL_HELP } from '../shared/persistent-goal';
 
 declare function acquireVsCodeApi(): {
     postMessage(message: LauncherClientMessage): void;
@@ -22,6 +23,7 @@ let currentState: LauncherState = {
     notificationSettings: { showPopup: false, playSound: false },
     notificationsCollapsed: false,
     todoCollapsed: false,
+    persistentCollapsed: true,
     subagentsCollapsed: false,
     toolsCollapsed: true,
 };
@@ -85,6 +87,10 @@ function formatRelative(ts?: number): string {
 interface RenderPreservation {
     subagentsBodyScrollTop: number;
     toolsBodyScrollTop: number;
+    goalFocus?: string;
+    goalHelpOpen: boolean;
+    goalScroll: number;
+    goalSession?: string;
     toolsSearchFocused: boolean;
     toolsSearchSelectionStart: number | null;
     toolsSearchSelectionEnd: number | null;
@@ -102,6 +108,10 @@ function captureRenderState(): RenderPreservation {
     return {
         subagentsBodyScrollTop: subagentsBody?.scrollTop ?? 0,
         toolsBodyScrollTop: body?.scrollTop ?? 0,
+        goalFocus: root?.querySelector<HTMLElement>('.persistent-section :focus')?.id,
+        goalHelpOpen: root?.querySelector<HTMLDetailsElement>('.persistent-section details')?.open ?? false,
+        goalScroll: root?.querySelector('.persistent-text')?.scrollTop ?? 0,
+        goalSession: root?.querySelector<HTMLElement>('.persistent-section')?.dataset.sessionId,
         toolsSearchFocused: searchFocused,
         toolsSearchSelectionStart: searchFocused ? search!.selectionStart : null,
         toolsSearchSelectionEnd: searchFocused ? search!.selectionEnd : null,
@@ -118,6 +128,14 @@ function restoreRenderState(prev: RenderPreservation): void {
     const body = root.querySelector('.tools-body') as HTMLElement | null;
     if (body && prev.toolsBodyScrollTop > 0) {
         body.scrollTop = prev.toolsBodyScrollTop;
+    }
+    const persistent = root.querySelector<HTMLElement>('.persistent-section');
+    if (persistent && persistent.dataset.sessionId === prev.goalSession) {
+        const details = persistent.querySelector('details');
+        if (details) details.open = prev.goalHelpOpen;
+        const text = persistent.querySelector('.persistent-text');
+        if (text) text.scrollTop = prev.goalScroll;
+        if (prev.goalFocus) document.getElementById(prev.goalFocus)?.focus({ preventScroll: true });
     }
     if (prev.toolsSearchFocused) {
         const search = root.querySelector('.tools-search') as HTMLInputElement | null;
@@ -140,6 +158,8 @@ function render(): void {
     root.appendChild(renderToolbar());
     const planMode = renderPlanMode();
     if (planMode) root.appendChild(planMode);
+    const persistent = renderPersistentMode();
+    if (persistent) root.appendChild(persistent);
     const fileUndoView = renderFileUndoView();
     if (fileUndoView) root.appendChild(fileUndoView);
     root.appendChild(renderNotifications());
@@ -211,6 +231,110 @@ function renderPlanMode(): HTMLElement | undefined {
     heading.appendChild(toggleHost);
 
     section.appendChild(heading);
+    return section;
+}
+
+// The launcher owns the controls, never a second draft. Every action targets the
+// exact chat shown when the controls were rendered, not whichever tab wins focus.
+function renderPersistentMode(): HTMLElement | undefined {
+    const mode = currentState.persistentMode;
+    if (!mode?.supported) return undefined;
+    const { tabId, sessionId, goal, limits, busy, armed } = mode;
+    const send = (command: LauncherPersistentCommand) => {
+        vscode.postMessage({ type: 'persistentMode', tabId, sessionId, command });
+    };
+    const collapsed = currentState.persistentCollapsed;
+    const running = goal?.status === 'running';
+    const enabled = armed || !!goal;
+    const status = running ? 'Running' : goal ? 'Paused' : armed ? 'Ready' : 'Off';
+    const section = el('div', 'section persistent-section');
+    section.dataset.sessionId = sessionId;
+    const header = el('div', 'persistent-heading');
+    const heading = el('button', 'section-heading section-heading-button');
+    heading.id = 'persistent-heading';
+    heading.type = 'button';
+    heading.setAttribute('aria-expanded', String(!collapsed));
+    heading.title = 'Persistent mode settings and help';
+    heading.append(el('span', 'section-chevron', collapsed ? '▶' : '▼'),
+        el('span', 'section-title', '∞ Persistent Mode'), el('span', 'section-count', status));
+    heading.addEventListener('click', () => vscode.postMessage({ type: 'setPersistentCollapsed', collapsed: !collapsed }));
+    const toggle = el('label', 'todo-toggle');
+    const checkbox = el('input', 'todo-toggle-input');
+    checkbox.id = 'persistent-switch';
+    checkbox.type = 'checkbox';
+    checkbox.checked = enabled;
+    checkbox.disabled = !enabled && busy;
+    toggle.classList.toggle('todo-toggle-disabled', checkbox.disabled);
+    toggle.title = goal ? 'Stop and clear this goal' : armed ? 'Send the next message normally'
+        : busy ? 'Wait for an idle chat and an empty queue'
+        : 'Use your next message as a goal. Automatic continuations use extra tokens.';
+    checkbox.setAttribute('aria-label', `Persistent mode: ${toggle.title}`);
+    checkbox.addEventListener('change', () => {
+        checkbox.disabled = true;
+        if (checkbox.checked && collapsed) vscode.postMessage({ type: 'setPersistentCollapsed', collapsed: false });
+        send({ type: 'persistentGoalControl', action: checkbox.checked ? 'arm' : goal ? 'clear' : 'disarm' });
+    });
+    const track = el('span', 'todo-toggle-track');
+    track.appendChild(el('span', 'todo-toggle-thumb'));
+    toggle.append(checkbox, track);
+    header.append(heading, toggle);
+    section.appendChild(header);
+    if (collapsed) return section;
+
+    const body = el('div', 'persistent-body');
+    section.appendChild(body);
+    if (goal) {
+        body.appendChild(el('div', 'persistent-text', goal.text));
+        if (goal.reason) body.appendChild(el('div', 'persistent-reason', goal.reason));
+        const progress = el('div', 'persistent-progress');
+        const clock = el('span', 'persistent-clock');
+        if (running && goal.startedAt !== undefined) clock.dataset.startedAt = String(goal.startedAt);
+        clock.textContent = formatElapsed(running && goal.startedAt !== undefined ? Date.now() - goal.startedAt : goal.elapsedMs ?? 0);
+        progress.append(el('span', '', `${goal.continuations} / ${limits.maxContinuations} continuations`), clock);
+        body.appendChild(progress);
+        const actions = el('div', 'persistent-actions');
+        const addAction = (action: 'resume' | 'pause' | 'clear', label: string, disabled = false) => {
+            const button = el('button', 'toolbar-btn', label);
+            button.id = `persistent-${action}`;
+            button.type = 'button';
+            button.disabled = disabled;
+            button.addEventListener('click', () => send({ type: 'persistentGoalControl', action }));
+            actions.appendChild(button);
+        };
+        if (running) addAction('pause', 'Pause');
+        else addAction('resume', 'Resume', busy);
+        addAction('clear', running ? 'Stop & Clear' : 'Clear');
+        body.appendChild(actions);
+    }
+    if (!running && busy) body.appendChild(el('div', 'persistent-hint', 'Wait for the chat and queue to finish.'));
+    else if (!goal) body.appendChild(el('div', 'persistent-hint', armed
+        ? 'Send your next message in the chat to start the goal.'
+        : 'Switch on to use your next chat message as a goal.'));
+
+    const selectedLimits = { ...limits };
+    const budget = (key: keyof typeof limits, title: string, max: number) => {
+        const row = el('label', 'persistent-setting');
+        const field = el('select');
+        field.id = `persistent-${key}`;
+        field.disabled = busy || running;
+        for (let i = 1; i <= max; i++) field.add(new Option(String(i), String(i)));
+        field.value = String(limits[key]);
+        field.addEventListener('change', () => {
+            selectedLimits[key] = Number(field.value);
+            send({ type: 'persistentGoalControl', action: 'limits', ...selectedLimits });
+        });
+        row.append(el('span', '', title), field);
+        body.appendChild(row);
+    };
+    budget('maxContinuations', 'Max continuations', MAX_GOAL_CONTINUATIONS);
+    budget('minutes', 'Time limit (min)', MAX_GOAL_MINUTES);
+    body.appendChild(el('div', 'persistent-hint', 'Automatic continuations use extra tokens and may cost more.'));
+    const help = el('details');
+    const summary = el('summary', '', 'How it works');
+    summary.id = 'persistent-help';
+    help.appendChild(summary);
+    for (const line of PERSISTENT_GOAL_HELP.split('\n')) help.appendChild(el('p', '', line));
+    body.appendChild(help);
     return section;
 }
 
@@ -575,7 +699,9 @@ function formatElapsed(milliseconds: number): string {
     return `${hours}h ${minutes % 60}m`;
 }
 
-function updateSubagentElapsedLabels(): void {
+function updateElapsedLabels(): void {
+    const clock = document.querySelector<HTMLElement>('.persistent-clock[data-started-at]');
+    if (clock) clock.textContent = formatElapsed(Date.now() - Number(clock.dataset.startedAt));
     const delta = Date.now() - stateReceivedAt;
     document.querySelectorAll<HTMLElement>('.subagent-elapsed').forEach((node) => {
         const base = Number(node.dataset.elapsedBase ?? 0);
@@ -583,7 +709,7 @@ function updateSubagentElapsedLabels(): void {
         node.textContent = formatElapsed(base + (active ? delta : 0));
     });
 }
-window.setInterval(updateSubagentElapsedLabels, 1_000);
+window.setInterval(updateElapsedLabels, 1_000);
 
 // ── ToDo section ──
 //

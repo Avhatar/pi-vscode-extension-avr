@@ -1,4 +1,6 @@
 import { marked } from 'marked';
+import type { PersistentGoal } from '../shared/agent-protocol';
+import { parsePersistentGoal, supportsPersistentGoal } from '../shared/persistent-goal';
 import type { ClientMessage, ServerMessage, SerializedAgentState, FileChangeInfo, TabInfo, SkillInfo, CodexUsageSnapshot, DeepSeekUsageSnapshot, ImageAttachment, FileAttachment, WorkspaceFileSuggestion, PendingToolInfo, PromptCacheStatus, ProviderActivity, TranscriptPage, ModelInfo } from '../shared/protocol';
 import {
     formatPromptCacheCountdown,
@@ -174,6 +176,20 @@ const BUILTIN_SLASH_COMMANDS: SlashMenuItem[] = [
     },
     {
         kind: 'builtin',
+        name: 'persistent',
+        displayName: '/persistent',
+        description: 'Continue automatically on supported GPT models. Uses extra tokens.',
+        insertText: '/persistent ',
+    },
+    {
+        kind: 'builtin',
+        name: 'goal',
+        displayName: '/goal',
+        description: 'Set a goal for automatic follow-ups on supported GPT models. Uses extra tokens.',
+        insertText: '/goal ',
+    },
+    {
+        kind: 'builtin',
         name: 'model',
         displayName: '/model',
         description: 'Open the model picker to switch the model used for this chat.',
@@ -222,6 +238,7 @@ const state: {
     isCompacting: boolean;
     model?: ModelInfo;
     thinkingLevel?: string;
+    persistentGoal?: PersistentGoal;
     tools: string[];
     pendingTools: PendingToolInfo[];
     providerActivity?: ProviderActivity;
@@ -475,6 +492,7 @@ function applyStateSync(s: SerializedAgentState): void {
     state.isCompacting = s.isCompacting ?? false;
     state.model = s.model;
     state.thinkingLevel = s.thinkingLevel;
+    state.persistentGoal = s.persistentGoal;
     state.tools = s.tools ?? [];
     state.pendingTools = s.pendingTools ?? [];
     state.providerActivity = s.providerActivity;
@@ -1396,6 +1414,12 @@ function updateInputArea(): void {
     if (!footer || !detailsFooter) return;
 
     const modelName = state.model?.name ?? state.model?.id ?? '';
+    const goalRunning = state.persistentGoal?.status === 'running';
+    if (goalRunning) {
+        pendingModelPicker = false;
+        closeModelPicker();
+    }
+    const modelLock = goalRunning ? ' aria-disabled="true" title="Pause the persistent goal to change models."' : '';
 
     let contextHtml = '';
     if (state.contextUsage) {
@@ -1437,7 +1461,7 @@ function updateInputArea(): void {
     footer.innerHTML = `
         <div class="input-footer-group input-footer-left">
             <button id="btn-attach-file" class="attach-btn" title="Attach file or image"><img class="attach-icon-img" src="${iconsBaseUri}/folder.png" alt="Attach file or image"></button>
-            <span class="footer-model">${escHtml(modelName)}</span>
+            <span class="footer-model"${modelLock}>${escHtml(modelName)}</span>
         </div>
         <div class="input-footer-group input-footer-right">
             <button id="btn-footer-details" class="footer-details-toggle-btn${detailsToggleClass}" type="button" title="${detailsToggleTitle}" aria-label="${detailsToggleTitle}" aria-controls="input-details-footer" aria-expanded="${footerDetailsExpanded}"><svg class="footer-details-toggle-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -1788,7 +1812,17 @@ function closeCacheModePicker(): void {
     document.removeEventListener('click', onClickOutsideCachePicker);
 }
 
+function persistentGoalUnavailableReason(): string | undefined {
+    if (!supportsPersistentGoal(state.model)) return 'Select a supported GPT model to use Persistent mode.';
+    if (state.isStreaming || state.isCompacting || state.queuedMessages.length || state.providerActivity?.kind === 'retrying') {
+        return 'Wait until the chat is idle and the queue is empty to start or resume a persistent goal.';
+    }
+}
+
 function renderThinkingChip(): string {
+    if (state.persistentGoal?.status === 'running') {
+        return `<span class="footer-thinking" aria-disabled="true" title="Pause the persistent goal to change thinking.">thinking: ${escHtml(state.persistentGoal.thinkingLevel)}</span>`;
+    }
     const level = state.thinkingLevel ?? 'medium';
     const cls = `footer-thinking${level === 'off' ? ' footer-thinking--off' : ''}`;
     const tooltip = `Thinking level: ${level}\nHow much chain-of-thought the agent uses. Click to change.`;
@@ -1796,6 +1830,7 @@ function renderThinkingChip(): string {
 }
 
 function toggleThinkingPicker(): void {
+    if (state.persistentGoal?.status === 'running') return;
     closeContextActionPicker();
     closeCacheModePicker();
     closeModelPicker();
@@ -1830,7 +1865,7 @@ function toggleThinkingPicker(): void {
         const item = (e.target as HTMLElement).closest('.cache-mode-item') as HTMLElement | null;
         if (!item) return;
         const level = item.dataset.level;
-        if (!level) return;
+        if (!level || state.persistentGoal?.status === 'running') return;
         state.thinkingLevel = level;
         vscode.postMessage({ type: 'setThinkingLevel', level });
         closeThinkingPicker();
@@ -2010,15 +2045,20 @@ function bindQueuedItemEvents(section: HTMLElement): void {
         });
     });
 
+    const saveEdit = (index: number) => {
+        const text = section.querySelector<HTMLInputElement>(`.queued-edit-input[data-index="${index}"]`)?.value.trim();
+        if (index < 0 || !text) return;
+        if (parsePersistentGoal(text) !== undefined) {
+            showError('Persistent goals cannot be queued. Start the goal in the chat input when idle.');
+            return;
+        }
+        queuedEditingIndex = -1;
+        vscode.postMessage({ type: 'editQueuedMessage', index, text });
+    };
     section.querySelectorAll('.queued-edit-save').forEach((btn) => {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const idx = parseInt((btn as HTMLElement).dataset.index ?? '-1', 10);
-            const input = section.querySelector(`.queued-edit-input[data-index="${idx}"]`) as HTMLInputElement | null;
-            if (idx >= 0 && input && input.value.trim()) {
-                queuedEditingIndex = -1;
-                vscode.postMessage({ type: 'editQueuedMessage', index: idx, text: input.value.trim() });
-            }
+            saveEdit(parseInt((btn as HTMLElement).dataset.index ?? '-1', 10));
         });
     });
 
@@ -2036,11 +2076,7 @@ function bindQueuedItemEvents(section: HTMLElement): void {
             const idx = parseInt((input as HTMLElement).dataset.index ?? '-1', 10);
             if (ke.key === 'Enter') {
                 ke.preventDefault();
-                const val = (input as HTMLInputElement).value.trim();
-                if (idx >= 0 && val) {
-                    queuedEditingIndex = -1;
-                    vscode.postMessage({ type: 'editQueuedMessage', index: idx, text: val });
-                }
+                saveEdit(idx);
             }
             if (ke.key === 'Escape') {
                 ke.preventDefault();
@@ -4083,6 +4119,7 @@ function buildThinkingBlock(text: string, active: boolean, durationSec?: number)
 let pendingModelPicker = false;
 
 function toggleModelPicker(): void {
+    if (state.persistentGoal?.status === 'running') return;
     const existing = document.getElementById('model-picker');
     if (existing) {
         existing.remove();
@@ -4223,7 +4260,7 @@ function showModelPicker(): void {
         }
 
         const item = (e.target as HTMLElement).closest('.model-item') as HTMLElement | null;
-        if (!item) return;
+        if (!item || state.persistentGoal?.status === 'running') return;
         const provider = item.dataset.provider!;
         const modelId = item.dataset.modelId!;
         vscode.postMessage({ type: 'setModel', provider, modelId });
@@ -4741,7 +4778,6 @@ function formatBytes(bytes: number): string {
 function bindStableEvents(): void {
     const input = document.getElementById('input') as HTMLTextAreaElement | null;
 
-
     input?.addEventListener('keydown', (e) => {
         if (isFileMentionMenuVisible()) {
             if (e.key === 'ArrowDown') {
@@ -5004,6 +5040,24 @@ function bindChangedFileItems(): void {
 function submitInput(options: { steerRequested: boolean }): void {
     const input = document.getElementById('input') as HTMLTextAreaElement | null;
     if (!input) return;
+    // A goal is a direct prompt only. Reject before the busy policy can steer
+    // or queue the command, and before clearing any draft text or attachments.
+    const goal = parsePersistentGoal(input.value);
+    if (goal === '') {
+        showError(supportsPersistentGoal(state.model)
+            ? 'Add a goal after the command. See Persistent Mode in the Pi Code sidebar for help.'
+            : 'Select a supported GPT model to use Persistent mode.');
+        input.focus();
+        return;
+    }
+    if (goal !== undefined) {
+        const error = state.persistentGoal ? 'Clear the current goal before starting another.'
+            : persistentGoalUnavailableReason();
+        if (error) {
+            showError(error);
+            return;
+        }
+    }
     const decision = decideInputSubmit({
         text: input.value,
         isStreaming: state.isStreaming,

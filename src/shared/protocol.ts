@@ -1,4 +1,4 @@
-import type { AgentClientMessage, AgentServerMessage, SkillInfo } from './agent-protocol';
+import type { AgentClientMessage, AgentServerMessage, PersistentGoal, PersistentGoalLimits, SkillInfo } from './agent-protocol';
 import type { PlatformClientMessage, PlatformServerMessage } from './platform-protocol';
 import type { VsCodeClientMessage, VsCodeServerMessage } from './vscode-protocol';
 import type {
@@ -237,8 +237,22 @@ export interface TurnNotificationSettings {
     playSound: boolean;
 }
 
+export interface LauncherPersistentMode {
+    tabId: string;
+    sessionId: string;
+    supported: boolean;
+    busy: boolean;
+    armed: boolean;
+    goal?: PersistentGoal;
+    limits: PersistentGoalLimits;
+}
+
+export type LauncherPersistentCommand = Extract<AgentClientMessage, { type: 'persistentGoalControl' }>;
+
 export interface LauncherState {
     tabs: LauncherTabInfo[];
+    persistentMode?: LauncherPersistentMode;
+    persistentCollapsed: boolean;
     recentSessions: LauncherSessionInfo[];
     historyCollapsed: boolean;
     /** Global turn-completion effects. Both default to disabled. */
@@ -294,6 +308,8 @@ export type LauncherClientMessage =
     | { type: 'openSession'; sessionPath: string }
     | { type: 'deleteSession'; sessionPath: string }
     | { type: 'setHistoryCollapsed'; collapsed: boolean }
+    | { type: 'setPersistentCollapsed'; collapsed: boolean }
+    | { type: 'persistentMode'; tabId: string; sessionId: string; command: LauncherPersistentCommand }
     | { type: 'setNotificationsCollapsed'; collapsed: boolean }
     | { type: 'setNotificationShowPopup'; enabled: boolean }
     | { type: 'setNotificationPlaySound'; enabled: boolean }

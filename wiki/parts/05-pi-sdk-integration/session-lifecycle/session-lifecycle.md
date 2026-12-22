@@ -23,6 +23,8 @@ The session manager is a coordinator, not the SDK. It owns the *shape* of a sess
 - [`getTranscriptUserTurnCount()`](../../../../src/pi/session.ts) / [`getFirstTranscriptUserMessage()`](../../../../src/pi/session.ts) — full-branch checkpoint ordinal and legacy title-migration helpers.
 - [`getSessionCost()`](../../../../src/pi/session.ts) — projects the SDK's cumulative billed session cost for provider-specific turn accounting.
 
+[Persistent goals](../../../../src/pi/persistent-goal.ts) are a Pi Code workflow for OpenAI and Codex GPT chats, not a provider reasoning level. Each parent session registers a normally inactive `complete_goal` tool. An explicit start or resume fixes model and thinking selection and activates that tool for the run. `agent_before_settle` can add a hidden reminder and request one continuation after ordinary SDK work, up to the selected budget per start or resume. Defaults are eight automatic continuations and 30 minutes. The sidebar can set 1–32 continuations and 1–120 minutes; the timer aborts even ongoing work. `pi-code.goal-limits` entries persist the budget on the current branch independently of clearing a goal. The one-shot switch is transient and resets on replay. Completion clears the goal; a reported blocker, Stop, Pause, terminal error or limit leaves it paused. Clear aborts a running goal and removes it. The tool is removed from the active set on settlement.
+
 Turn-lifecycle bookkeeping uses `markTurnStarted() / markTurnCompleted()` in [session.ts](../../../../src/pi/session.ts); interruption detection consults `getLatestTurnLifecycleStatus` + `hasIncompleteTurnTail` from [interrupted-turn.ts](../../../../src/shared/interrupted-turn.ts).
 
 The session exposes two distinct message projections. `AgentSession.state.messages` remains the compact context used for model operations, rollback, and token accounting. UI history comes from the complete selected branch (`SessionManager.getBranch()`), is converted with the SDK's public `sessionEntryToContextMessages`, filters hidden custom messages, and is paged backwards by stable session-entry id. Compaction entries become visible summary markers but never replace earlier user-visible turns.
@@ -54,6 +56,7 @@ Process CWD is changed to the workspace root before resource discovery [session.
 ## Keywords
 
 **Types:**
+- `PersistentGoals` — [persistent-goal.ts](../../../../src/pi/persistent-goal.ts); per-session continuation, timer and branch replay.
 - `PiSessionManager` — class [session.ts:68](../../../../src/pi/session.ts#L68)
 - `PiSessionRuntime` — class [session-runtime.ts:15](../../../../src/pi/session-runtime.ts#L15)
 - `AgentSession` — SDK type; not our declaration, imported dynamically
@@ -127,6 +130,7 @@ Process CWD is changed to the workspace root before resource discovery [session.
 
 ## See also
 
+- **Rule — replay never starts billable work.** Restore the latest `pi-code.persistent-goal` custom entry on the selected branch as paused, including after rollback or redo. A null marker means cleared or completed. Only an explicit start or resume arms the timer. Do not send new prompts from `agent_end` to continue a goal: the SDK owns the pre-settlement boundary, and external queued messages still wait for final settlement.
 - **Rule — cache retention is request-scoped for parent sessions.** Do not replace the payload hook with a process-global environment write: two tabs can prepare different modes while provider authentication or another pre-request await is in flight. Also do not wrap `Agent.streamFunction`: the SDK compares the default function by identity when choosing compaction and branch-summary authentication behavior.
 
 - **Rule — a fork seals its own trailing turn.** A cut made mid-turn copies that turn's `started` marker while the matching `completed` stays behind the cut, and a branch ending on a user message reads as unanswered. Either one makes the fork open under the "previous turn was interrupted" warning, which is false: the branch was trimmed deliberately. `_sealForkedTurnLifecycle` reopens the new file and appends `completed` when the branch reads as unfinished, so the state is durable and a reload agrees with it. Do not suppress the warning at the UI layer instead — the detector reads persisted entries precisely so it survives reloads.

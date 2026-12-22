@@ -129,7 +129,7 @@ export interface ChatHostOptions<TTab extends ChatHostTab> {
     readonly factory: (request: ChatHostTabRequest) => Promise<TTab>;
     readonly commandCallbacks: (
         tab: TTab,
-    ) => Omit<ChatCommandCallbacks, 'getFavorites'>;
+    ) => Omit<ChatCommandCallbacks, 'getFavorites' | 'dispatchNextQueued'>;
     readonly stateContext: (
         tab: TTab,
     ) => Omit<ChatStateContext, 'activeTabId' | 'getTabs'>;
@@ -425,6 +425,7 @@ export class ChatHost<TTab extends ChatHostTab> {
             const outcome = await this.commands.dispatch(tab as any, message, {
                 ...callbacks,
                 getFavorites: () => [...this._options.preferences.getFavorites()],
+                dispatchNextQueued: () => this._options.eventEffects.dispatchNextQueued(tab),
             });
             if (outcome.intent) await this._executeIntent(tab, outcome.intent);
             return outcome.result === undefined

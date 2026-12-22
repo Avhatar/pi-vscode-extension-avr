@@ -132,6 +132,7 @@ body {
 
 /* ── Plan Mode section ── */
 
+.persistent-section,
 .plan-mode-section {
     border: 1px solid var(--vscode-widget-border, transparent);
     border-radius: var(--row-radius);
@@ -148,6 +149,57 @@ body {
        and right-aligned toggle line up with the ToDo / History rows. */
     padding: 2px 4px;
 }
+
+/* Persistent mode shares the Plan Mode card and ToDo switch. */
+.persistent-heading, .persistent-setting, .persistent-progress, .persistent-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+.persistent-heading { padding-right: 4px; }
+.persistent-heading .section-heading-button {
+    flex: 1 1 110px;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 4px;
+    overflow-wrap: anywhere;
+}
+.persistent-body {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 4px;
+    font-size: 0.94em;
+    overflow-wrap: anywhere;
+}
+.persistent-body select {
+    width: 7.5em;
+    max-width: 100%;
+    font: inherit;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-widget-border));
+    padding: 2px 4px;
+}
+.persistent-body :disabled { opacity: 0.65; cursor: not-allowed; }
+.persistent-text {
+    white-space: pre-wrap;
+    max-height: 9em;
+    overflow: auto;
+    user-select: text;
+    padding: 5px;
+    background: var(--vscode-textCodeBlock-background);
+    border-radius: var(--row-radius);
+}
+.persistent-progress { font-variant-numeric: tabular-nums; }
+.persistent-actions { justify-content: flex-start; }
+.persistent-actions .toolbar-btn { padding: 4px 8px; }
+.persistent-reason { color: var(--vscode-editorWarning-foreground); }
+.persistent-hint, .persistent-body details { color: var(--vscode-descriptionForeground); }
+.persistent-body summary { cursor: pointer; color: var(--vscode-textLink-foreground); }
+.persistent-body p { margin: 6px 0; user-select: text; }
 
 /* ── Notifications section ── */
 

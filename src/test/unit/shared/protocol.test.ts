@@ -24,7 +24,7 @@ describe('Protocol types', () => {
     it('keeps portable, platform, and VS Code chat messages in exhaustive partitions', () => {
         const agentClientTypes = [
             'prompt', 'steer', 'followUp', 'abort', 'getModels', 'setModel', 'toggleFavorite',
-            'setThinkingLevel', 'newSession', 'loadSession', 'getSessions', 'getState',
+            'setThinkingLevel', 'persistentGoalControl', 'newSession', 'loadSession', 'getSessions', 'getState',
             'getTranscriptPage', 'renameTab', 'undoFileChange', 'restoreCheckpoint', 'redoCheckpoint', 'createTab', 'forkChat', 'closeTab',
             'switchTab', 'getSkills', 'searchWorkspaceFiles', 'queueMessage', 'editQueuedMessage',
             'removeQueuedMessage', 'cancelQueue', 'setCacheMode', 'setContextWindowMode', 'setTodoEnabled',
@@ -64,7 +64,7 @@ describe('Protocol types', () => {
             ...agentClientTypes,
             ...platformClientTypes,
             ...vsCodeClientTypes,
-        ]).toHaveLength(42);
+        ]).toHaveLength(43);
         expect([
             ...agentServerTypes,
             ...platformServerTypes,
@@ -124,7 +124,7 @@ describe('Protocol types', () => {
             tabs: [], recentSessions: [], historyCollapsed: true,
             notificationSettings: { showPopup: false, playSound: false },
             notificationsCollapsed: false, todoCollapsed: false,
-            subagentsCollapsed: false, toolsCollapsed: true,
+            subagentsCollapsed: false, toolsCollapsed: true, persistentCollapsed: true,
             subagents: {
                 enabled: true, toggleDisabled: false, activeCount: 1, queuedCount: 0,
                 runs: [{

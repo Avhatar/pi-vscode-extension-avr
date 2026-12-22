@@ -25,6 +25,9 @@ import {
     type PersistedTurnMetrics,
 } from '../shared/turn-metrics';
 import { EventRouter } from './events';
+import type { PersistentGoal, PersistentGoalLimits } from '../shared/agent-protocol';
+import { supportsPersistentGoal } from '../shared/persistent-goal';
+import { GOAL_TOOL, PersistentGoals } from './persistent-goal';
 import { createRawRecorderExtension } from './raw-recorder-extension';
 import { createImageCompatGuard } from './image-compat-guard';
 import { RawRecorder, RawRecorderRegistry } from '../core/raw/raw-recorder';
@@ -95,6 +98,8 @@ export class PiSessionManager {
     private _secrets: SecretStore | undefined;
     readonly events = new EventRouter();
     readonly todoStore = new TodoStore();
+    private _goals = new PersistentGoals(message => this._outputChannel.appendLine(message));
+    private _goalToolDisabled = false;
     private _subagentManager: SubagentManager | undefined;
     private _subagentManagerUnsubscribe?: () => void;
     private readonly _onSubagentStateChanged = new TypedEventEmitter<SubagentManagerSnapshot>();
@@ -232,7 +237,7 @@ export class PiSessionManager {
     }
 
     get isStreaming(): boolean {
-        return this._session?.isStreaming ?? false;
+        return this._goals.starting || !!this._session?.isStreaming;
     }
 
     async initialize(): Promise<void> {
@@ -281,7 +286,7 @@ export class PiSessionManager {
     getRegisteredToolNames(): string[] {
         const session = this._session;
         if (!session) return [];
-        return session.getAllTools().map((t) => t.name).sort();
+        return session.getAllTools().map((t) => t.name).filter(name => name !== GOAL_TOOL).sort();
     }
 
     /** Registered-tool metadata: `name`, `description` (the same one shown to
@@ -297,6 +302,7 @@ export class PiSessionManager {
         const session = this._session;
         if (!session) return [];
         return session.getAllTools()
+            .filter(tool => tool.name !== GOAL_TOOL)
             .map((t: any) => {
                 const guidelines = t.promptGuidelines;
                 const source: string | undefined = t.sourceInfo?.source;
@@ -325,6 +331,8 @@ export class PiSessionManager {
         }
         const registered = session.getAllTools().map((t) => t.name);
         const disabledSet = new Set(disabled);
+        this._goalToolDisabled = disabledSet.has(GOAL_TOOL);
+        if (!this._goals.running) disabledSet.add(GOAL_TOOL);
         const fullActive = registered.filter((t) => !disabledSet.has(t));
         session.setActiveToolsByName(fullActive);
         const after = session.getActiveToolNames();
@@ -694,7 +702,11 @@ export class PiSessionManager {
             );
         }
         const lspExtension = this._ports.extensions?.createLspExtension(lspEnabled);
+        this._goals.dispose();
+        const goals = this._goals = new PersistentGoals(message => this._outputChannel.appendLine(message));
+        this._goalToolDisabled = false;
         const factories = [
+            goals.register.bind(goals),
             createCodexMonitorExtension({
                 onResponse: ({ headers }) => {
                     this._ports.codexUsage.updateFromHeaders(headers);
@@ -830,7 +842,47 @@ export class PiSessionManager {
         }
     }
 
+    get persistentGoal(): PersistentGoal | undefined { return this._goals.state; }
+    get persistentArmed(): boolean { return this._goals.isArmed; }
+    get persistentLimits(): PersistentGoalLimits { return this._goals.limits; }
+
+    setPersistentArmed(enabled: boolean): void {
+        if (enabled && !supportsPersistentGoal(this.getCurrentModel())) throw new Error('Select an OpenAI GPT model first.');
+        if (enabled && this._goalToolDisabled) throw new Error('The complete_goal tool is disabled.');
+        this._goals.setArmed(enabled);
+    }
+
+    setPersistentLimits(limits: PersistentGoalLimits): void {
+        this._goals.setLimits(limits);
+    }
+
+    async promptPersistentGoal(
+        goal: string, previous: PersistentGoal | undefined, text: string,
+        images?: ImageAttachment[], files?: FileAttachment[], onNoRun?: () => Promise<void>,
+    ): Promise<void> {
+        const session = this._session;
+        if (!session || !supportsPersistentGoal(this.getCurrentModel())) throw new Error('Select an OpenAI GPT model first.');
+        if (this._goalToolDisabled) throw new Error('The complete_goal tool is disabled.');
+        await this._goals.run(session, goal, previous, () => this._submitPrompt(text, images, files), async () => {
+            if (session !== this._session) return;
+            this.markTurnCompleted();
+            await onNoRun?.();
+        });
+    }
+
+    async controlPersistentGoal(action: 'pause' | 'clear'): Promise<void> {
+        const running = this._goals.running;
+        if (action === 'clear') this._goals.clear();
+        else this._goals.pause('Paused by user');
+        if (running) await this.abort();
+    }
+
     async prompt(text: string, images?: ImageAttachment[], files?: FileAttachment[]): Promise<void> {
+        if (this._goals.starting) throw new Error('A persistent goal is starting.');
+        await this._submitPrompt(text, images, files);
+    }
+
+    private async _submitPrompt(text: string, images?: ImageAttachment[], files?: FileAttachment[]): Promise<void> {
         if (!this._session) { throw new Error('Session not initialized'); }
         const augmentedText = this._augmentTextWithFiles(text, files);
         this.markTurnStarted();
@@ -880,10 +932,12 @@ export class PiSessionManager {
 
     async abort(): Promise<void> {
         if (!this._session) { return; }
+        this._goals.pause('Stopped');
         await this._session.abort();
     }
 
     async setModel(provider: string, modelId: string): Promise<void> {
+        if (this._goals.running) throw new Error('Pause the persistent goal before switching models.');
         if (!this._session || !this._modelRuntime) {
             throw new Error('Session not initialized');
         }
@@ -892,15 +946,17 @@ export class PiSessionManager {
             throw new Error(`Model not found: ${provider}/${modelId}`);
         }
         await this._session.setModel(model);
+        if (!supportsPersistentGoal(this.getCurrentModel())) this._goals.setArmed(false);
     }
 
     setThinkingLevel(level: string): void {
         if (!this._session) { return; }
+        if (this._goals.running) throw new Error('Thinking is fixed during a persistent goal.');
         this._session.setThinkingLevel(level as any);
     }
 
     cycleThinkingLevel(): string | undefined {
-        if (!this._session) { return undefined; }
+        if (!this._session || this._goals.running) { return undefined; }
         return this._session.cycleThinkingLevel();
     }
 
@@ -1284,7 +1340,9 @@ export class PiSessionManager {
     rollbackHistoryToUserMessage(userMessageIndex: number): { previousLeafId: string | null } | undefined {
         const session = this._session;
         if (!session) return undefined;
-        return rollbackBranchToUserMessage(session as any, userMessageIndex);
+        const result = rollbackBranchToUserMessage(session as any, userMessageIndex);
+        if (result) this._goals.restore(session.sessionManager.getBranch());
+        return result;
     }
 
     /** Undo a `rollbackHistoryToUserMessage` by putting the leaf back. */
@@ -1292,6 +1350,7 @@ export class PiSessionManager {
         const session = this._session;
         if (!session) return;
         redoBranchToLeaf(session as any, leafId);
+        this._goals.restore(session.sessionManager.getBranch());
     }
 
     markTurnStarted(): void {
@@ -1331,7 +1390,7 @@ export class PiSessionManager {
         }
         const model = s.model;
         let hasInterruptedTurn = false;
-        if (!s.isStreaming && !s.isCompacting) {
+        if (!this.isStreaming && !s.isCompacting) {
             const lifecycleStatus = getLatestTurnLifecycleStatus(
                 this._sessionManager?.getBranch() ?? [],
             );
@@ -1349,13 +1408,14 @@ export class PiSessionManager {
                 supportedThinkingLevels: s.getAvailableThinkingLevels(),
             } : undefined,
             thinkingLevel: s.thinkingLevel,
-            isStreaming: s.isStreaming,
+            persistentGoal: this.persistentGoal,
+            isStreaming: this.isStreaming,
             tools: s.getActiveToolNames(),
             sessionId: s.sessionId,
             sessionName: s.sessionName,
             transcript: this.getTranscriptPage(s.sessionId),
             contextUsage: this._getContextUsage(),
-            ...(!s.isStreaming && !s.isCompacting && hasInterruptedTurn
+            ...(!this.isStreaming && !s.isCompacting && hasInterruptedTurn
                 ? { interruptedTurn: { reason: 'incomplete_session_tail' as const } }
                 : {}),
         };
@@ -1891,6 +1951,7 @@ export class PiSessionManager {
             this._backgroundNotificationUnsubscribe = undefined;
             await runCleanup(() => unsubscribeBackground?.());
             await runCleanup(() => this._retireCurrentRawRecorder());
+            this._goals.dispose();
             await runCleanup(() => this._runtime.dispose());
             await runCleanup(() => this._onSubagentStateChanged.dispose());
             await runCleanup(() => this._onSubagentMutation.dispose());

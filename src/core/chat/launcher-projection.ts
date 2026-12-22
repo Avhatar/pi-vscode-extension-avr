@@ -1,5 +1,6 @@
 import type {
     LauncherState,
+    LauncherPersistentMode,
     LauncherSubagentSnapshot,
     TodoSnapshot,
     ToolSelectionSnapshot,
@@ -24,6 +25,7 @@ export interface LauncherProjectionSession {
 }
 
 export interface ActiveLauncherProjection {
+    readonly persistentMode?: Omit<LauncherPersistentMode, 'tabId'>;
     readonly todos: TodoSnapshot;
     readonly todoEnabled: boolean;
     readonly planModeEnabled: boolean;
@@ -43,7 +45,7 @@ export interface LauncherProjectionInput {
 
 export type PortableLauncherProjection = Omit<
     LauncherState,
-    'historyCollapsed' | 'notificationsCollapsed' | 'todoCollapsed' | 'subagentsCollapsed' | 'toolsCollapsed'
+    'historyCollapsed' | 'notificationsCollapsed' | 'todoCollapsed' | 'subagentsCollapsed' | 'toolsCollapsed' | 'persistentCollapsed'
 >;
 
 /** Project launcher data without owning panel discovery, history I/O, or host effects. */
@@ -82,6 +84,11 @@ export function projectLauncherState(input: LauncherProjectionInput): PortableLa
     const busy = activeTab.isStreamingLocal || activeTab.isCompacting;
     return {
         ...base,
+        persistentMode: input.active.persistentMode?.supported ? {
+            ...input.active.persistentMode,
+            tabId: activeTab.id,
+            busy: busy || input.active.persistentMode.busy,
+        } : undefined,
         todos: input.active.todos,
         todoEnabled: input.active.todoEnabled,
         todoToggleDisabled: busy,

@@ -136,6 +136,13 @@ The launcher provides **Show Popup** and **Play Sound** toggles, both off by def
 ### Message Queuing & Steering
 While the agent is streaming, compacting its context, or finishing a turn, follow-up messages are **queued** and sent automatically once the session is free. Queued messages appear in a collapsible list above the input with inline edit and delete controls. **Ctrl+Enter** steers an active response; during compaction it queues instead, because there is no response to steer. The input placeholder indicates when compaction will delay delivery.
 
+### Persistent goals for GPT
+In an idle OpenAI or Codex GPT chat, switch on **∞ Persistent Mode** below **Plan Mode** in the Pi Code sidebar. Send your goal in the normal chat input, with attachments if needed. For example: “Fix the failing parser tests and verify the full suite.” The switch applies to the next ordinary message only. `/persistent <goal>` and `/goal <goal>` also work without switching on first.
+
+The sidebar section appears only for supported models. Expand it to see the goal, status, elapsed time, continuation count and **How it works**. Adjust limits there before starting or resuming (1–32 automatic continuations and 1–120 minutes). Persistent Mode uses the thinking level selected below the chat. Switching off before sending cancels the pending start; switching off during work stops it and clears the goal.
+
+Pi Code requests further work until the agent reports completion or a blocker. This is a local workflow, not an OpenAI reasoning level or a background scheduler. It can use substantially more tokens. Each start or **Resume** resets the budget to the selected limits, by default eight automatic continuations or 30 minutes, whichever comes first. Ordinary tool calls and retries can make additional requests. Model and Thinking selection stay fixed while running. **Pause** or **Stop** interrupts work but keeps the goal; **Clear** removes it. Reopening the session restores unfinished goals paused, never running.
+
 ### Slash Commands & Skills
 Type `/` in the input to trigger a slash-command menu. Cross-client Agent Skills are discovered recursively from `~/.agents/skills/` and workspace `.agents/skills/`, including skills grouped in subdirectories; ordinary `README.md` files in skill folders are ignored. Pi Code also retains legacy `~/.pi/agent/skills/` and workspace `.pi/skills/` discovery. In Claude-enabled projects, compatible project/user Claude skills and legacy `.claude/commands` appear alongside them, with nested skills activated only in their directory scope.
 

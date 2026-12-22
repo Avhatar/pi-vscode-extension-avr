@@ -6,7 +6,7 @@ Unlike chat panels (which are per-tab), the launcher is a **singleton** — one 
 
 ## Article roster
 
-- [launcher-view](launcher-view.md) — `LauncherView` provider registration, `LauncherState` projection, the 31 launcher client messages, and the render-state preservation trick.
+- [launcher-view](launcher-view.md) — `LauncherView` provider registration, `LauncherState` projection, the launcher client messages including per-chat Persistent controls, and the render-state preservation trick.
 
 ## Reader task
 

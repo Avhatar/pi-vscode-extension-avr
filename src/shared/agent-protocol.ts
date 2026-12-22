@@ -195,7 +195,24 @@ export interface TranscriptPage {
     reset?: boolean;
 }
 
+export interface PersistentGoalLimits {
+    maxContinuations: number;
+    minutes: number;
+}
+
+export interface PersistentGoal {
+    /** Only running goals have a live clock. Older saved goals have neither field. */
+    startedAt?: number;
+    elapsedMs?: number;
+    text: string;
+    status: 'running' | 'paused';
+    reason?: string;
+    continuations: number;
+    thinkingLevel: string;
+}
+
 export interface SerializedAgentState {
+    persistentGoal?: PersistentGoal;
     /** Compact model context. The chat UI renders `transcript` when present. */
     messages: any[];
     model?: ModelInfo;
@@ -308,6 +325,8 @@ export type AgentClientMessage =
     | { type: 'setModel'; provider: string; modelId: string }
     | { type: 'toggleFavorite'; provider: string; modelId: string }
     | { type: 'setThinkingLevel'; level: string }
+    | { type: 'persistentGoalControl'; action: 'arm' | 'disarm' | 'pause' | 'resume' | 'clear' }
+    | ({ type: 'persistentGoalControl'; action: 'limits' } & PersistentGoalLimits)
     | { type: 'newSession' }
     | { type: 'loadSession'; sessionPath: string }
     | { type: 'getSessions' }

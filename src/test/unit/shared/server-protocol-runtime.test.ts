@@ -25,6 +25,7 @@ const serverMessages: ServerMessage[] = [
                 supportedThinkingLevels: ['off', 'low', 'high'],
             },
             thinkingLevel: 'high',
+            persistentGoal: { text: 'Verify', status: 'paused', reason: 'Stopped', continuations: 2, thinkingLevel: 'high', elapsedMs: 2000 },
             isStreaming: false,
             isCompacting: false,
             streamingMessage: { role: 'assistant', content: [] },

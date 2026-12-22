@@ -9,6 +9,7 @@ Two things happen when a client message hits the chat core. First, `ChatCommandS
 [`ChatCommandService`](../../../../src/core/chat/chat-command-service.ts#L71) wraps a `ChatService`. Its main method [`dispatch(tab, message, callbacks)`](../../../../src/core/chat/chat-command-service.ts#L74) routes messages by `type`:
 
 - **Prompt commands** (`prompt`, `steer`, `followUp`, `abort`) — first call [`parseNameCommand(text)`](../../../../src/core/chat/chat-command-service.ts#L62) to catch `/name`, then delegate to `chat.dispatchDirectPrompt` or `chat.dispatchStreamingCommand`.
+- **Persistent goals** — arm the next ordinary direct prompt from the sidebar or use `/persistent <goal>` or `/goal <goal>` in an idle GPT chat via OpenAI or Codex. Slash commands, queue dispatch and steering never become implicit goals. Recheck that the switch is still armed after asynchronous prompt preparation. `persistentGoalControl` handles arming, disarming, limits, pause and clear locally; resume submits the paused goal through the same direct prompt pipeline as start. Recheck queue reservations and session ownership after file mention expansion. The command itself is never queued or steered, but ordinary messages during the run retain their usual behavior. Goal preflight reserves the session through input hooks and authentication. Only a handled or rejected preflight with no SDK run releases its queue via the `onNoRun` callback; real runs wait for the host's serialized `agent_settled` handling.
 - **Queue controls** (`queueMessage`, `editQueuedMessage`, `removeQueuedMessage`, `cancelQueue`) — call `chat.applyQueueControl`, then `callbacks.publishState()` so the webview sees the new queue.
 - **Model / thinking / favorites** (`getModels`, `setModel`, `toggleFavorite`, `setThinkingLevel`) — emit through `callbacks.emit` for read requests, return an intent for writes.
 - **Session lifecycle** (`newSession`, `loadSession`, `getSessions`) — return an intent or emit sessions via `callbacks.emit`.
@@ -44,6 +45,7 @@ The callback surface (`directPrompt`, `streaming`, `fileMentions`, `getFavorites
 
 **Methods:**
 - `dispatch(tab, message, callbacks)` — [chat-command-service.ts:74](../../../../src/core/chat/chat-command-service.ts#L74)
+- `parsePersistentGoal(text)` — [persistent-goal.ts](../../../../src/shared/persistent-goal.ts); undefined for ordinary text, empty string for a missing goal.
 - `parseNameCommand(text)` — static [chat-command-service.ts:62](../../../../src/core/chat/chat-command-service.ts#L62); returns trimmed name (60 char max) or undefined
 
 **Attributes / markers:**

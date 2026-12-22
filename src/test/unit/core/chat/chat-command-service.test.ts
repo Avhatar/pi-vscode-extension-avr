@@ -6,6 +6,7 @@ function createHarness() {
         dispatchDirectPrompt: vi.fn(async () => ({ kind: 'prompt_dispatched' })),
         dispatchStreamingCommand: vi.fn(async () => undefined),
         applyQueueControl: vi.fn(),
+        reserveQueuedDispatch: vi.fn((tab: any) => tab.queuedMessages.length > 0),
         undoFileChange: vi.fn(async () => undefined),
         restoreCheckpoint: vi.fn(async () => ['a.txt']),
         redoCheckpoint: vi.fn(async () => ['a.txt']),
@@ -24,6 +25,7 @@ function createHarness() {
     };
     const tab = {
         id: 'tab-1',
+        queuedMessages: [],
         session,
     } as any;
     const emit = vi.fn();
@@ -43,6 +45,7 @@ function createHarness() {
         getFavorites: () => ['p:m'],
         handleName,
         publishState,
+        dispatchNextQueued: vi.fn(async () => undefined),
         emit,
         notifyFileHistory,
     };
@@ -61,6 +64,119 @@ function createHarness() {
 }
 
 describe('portable ChatCommandService', () => {
+    it.each(['/persistent', '/goal'])('starts %s through the normal prompt path without dispatching nested commands', async command => {
+        const { service, tab, callbacks, chat } = createHarness();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        tab.session.getCurrentModel = () => ({ provider: 'openai-codex', id: 'gpt-test' });
+        tab.session.promptPersistentGoal = vi.fn();
+        const images = [{ type: 'image' as const, data: 'data', mimeType: 'image/png' }];
+        await service.dispatch(tab, { type: 'prompt', text: `${command} /compact\nthen verify`, images }, callbacks);
+        expect(chat.dispatchDirectPrompt).toHaveBeenCalledWith(tab, {
+            text: 'Persistent goal: /compact\nthen verify', images,
+        }, expect.objectContaining({ prompt: expect.any(Function) }));
+        const [, , direct] = chat.dispatchDirectPrompt.mock.calls[0] as any;
+        await direct.prompt('decorated', images);
+        expect(tab.session.promptPersistentGoal).toHaveBeenCalledWith('/compact\nthen verify', undefined, 'decorated', images, undefined, expect.any(Function));
+    });
+
+    it('arms the next ordinary prompt with attachments, not slash commands, steering or queued text', async () => {
+        const { service, tab, callbacks, chat } = createHarness();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        tab.session.getCurrentModel = () => ({ provider: 'openai', id: 'gpt-test' });
+        tab.session.setPersistentArmed = (enabled: boolean) => { tab.session.persistentArmed = enabled; };
+        tab.session.promptPersistentGoal = vi.fn();
+        await service.dispatch(tab, { type: 'persistentGoalControl', action: 'arm' }, callbacks);
+        expect(tab.session.persistentArmed).toBe(true);
+        await service.dispatch(tab, { type: 'prompt', text: '/compact' }, callbacks);
+        await service.dispatch(tab, { type: 'steer', text: 'steering' }, callbacks);
+        await service.dispatch(tab, { type: 'queueMessage', text: 'queued' }, callbacks);
+        expect(chat.dispatchDirectPrompt).toHaveBeenCalledWith(tab, { type: 'prompt', text: '/compact' }, callbacks.directPrompt);
+        const files = [{ type: 'file' as const, data: 'data', mimeType: 'text/plain', name: 'a.txt', size: 4 }];
+        await service.dispatch(tab, { type: 'prompt', text: 'verify the file', files }, callbacks);
+        const [, request, direct] = chat.dispatchDirectPrompt.mock.calls[1] as any;
+        expect(request.files).toEqual(files);
+        await direct.prompt('decorated', undefined, files);
+        expect(tab.session.promptPersistentGoal).toHaveBeenCalledWith('verify the file', undefined, 'decorated', undefined, files, expect.any(Function));
+        await service.dispatch(tab, { type: 'persistentGoalControl', action: 'disarm' }, callbacks);
+        await expect(direct.prompt('late')).rejects.toThrow(/disabled/i);
+    });
+
+    it('rejects invalid starts and never queues or steers a goal command', async () => {
+        const { service, tab, callbacks, chat } = createHarness();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        for (const command of ['/persistent', '/goal']) {
+            await expect(service.dispatch(tab, { type: 'prompt', text: `${command} ` }, callbacks))
+                .rejects.toThrow(/without another prompt[\s\S]*Example: \/goal \S+[\s\S]*Clear[\s\S]*Pause[\s\S]*Resume/);
+        }
+        await expect(service.dispatch(tab, { type: 'prompt', text: '/goal test' }, callbacks)).rejects.toThrow(/GPT/);
+        tab.session.getCurrentModel = () => ({ provider: 'openai', id: 'gpt-test' });
+        callbacks.directPrompt.isSessionBusy = () => true;
+        for (const type of ['prompt', 'queueMessage', 'steer', 'followUp', 'editQueuedMessage'] as const) {
+            await expect(service.dispatch(tab, { type, text: '/persistent test', index: 0 }, callbacks)).rejects.toThrow(/idle/);
+        }
+        expect(chat.dispatchDirectPrompt).not.toHaveBeenCalled();
+        expect(chat.applyQueueControl).not.toHaveBeenCalled();
+    });
+
+    it('does not jump the FIFO while its head is reserved or a goal is being prepared', async () => {
+        const { service, tab, callbacks, chat } = createHarness();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        tab.session.getCurrentModel = () => ({ provider: 'openai', id: 'gpt-test' });
+        const prompt = { type: 'prompt', text: '/goal test' } as const;
+        tab.isStreamingLocal = true;
+        await expect(service.dispatch(tab, prompt, callbacks)).rejects.toThrow(/idle/);
+        tab.isStreamingLocal = false;
+        await service.dispatch(tab, prompt, callbacks);
+        const [, , direct] = chat.dispatchDirectPrompt.mock.calls[0] as any;
+        tab.queuedMessages.push('queued');
+        await expect(direct.prompt('prepared')).rejects.toThrow(/idle/);
+    });
+
+    it('releases messages queued during a failed goal preflight without SDK settlement', async () => {
+        const { service, tab, callbacks, chat } = createHarness();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        tab.session.getCurrentModel = () => ({ provider: 'openai', id: 'gpt-test' });
+        tab.session.promptPersistentGoal = async (...args: any[]) => {
+            tab.queuedMessages.push('queued');
+            await args.at(-1)();
+            throw new Error('preflight failed');
+        };
+        await service.dispatch(tab, { type: 'prompt', text: '/goal test' }, callbacks);
+        const [, , direct] = chat.dispatchDirectPrompt.mock.calls[0] as any;
+        await expect(direct.prompt('prepared')).rejects.toThrow('preflight failed');
+        expect(callbacks.dispatchNextQueued).toHaveBeenCalledOnce();
+    });
+
+    it('leaves normal goal settlement and queue release to the serialized host event tail', async () => {
+        const { service, tab, callbacks, chat } = createHarness();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        tab.session.getCurrentModel = () => ({ provider: 'openai', id: 'gpt-test' });
+        tab.session.promptPersistentGoal = async () => { tab.queuedMessages.push('queued during work'); };
+        await service.dispatch(tab, { type: 'prompt', text: '/goal test' }, callbacks);
+        const [, , direct] = chat.dispatchDirectPrompt.mock.calls[0] as any;
+        await direct.prompt('prepared');
+        expect(callbacks.dispatchNextQueued).not.toHaveBeenCalled();
+    });
+
+    it('resumes only a paused goal, and routes pause and clear without model prompts', async () => {
+        const { service, tab, callbacks, chat, publishState } = createHarness();
+        tab.session.getCurrentModel = () => ({ provider: 'openai', id: 'gpt-test' });
+        tab.session.controlPersistentGoal = vi.fn();
+        callbacks.directPrompt.isSessionBusy = () => false;
+        const resume = { type: 'persistentGoalControl', action: 'resume' } as const;
+        await expect(service.dispatch(tab, resume, callbacks)).rejects.toThrow(/paused/i);
+        tab.session.persistentGoal = { status: 'paused', text: 'test' };
+        await expect(service.dispatch(tab, { type: 'prompt', text: '/goal second' }, callbacks)).rejects.toThrow(/clear/i);
+        await service.dispatch(tab, resume, callbacks);
+        expect(chat.dispatchDirectPrompt).toHaveBeenCalledWith(tab, expect.objectContaining({ text: 'Resume persistent goal: test' }), expect.anything());
+        for (const action of ['pause', 'clear'] as const) {
+            await service.dispatch(tab, { type: 'persistentGoalControl', action }, callbacks);
+            expect(tab.session.controlPersistentGoal).toHaveBeenCalledWith(action);
+        }
+        expect(publishState).toHaveBeenCalledTimes(2);
+        expect(chat.dispatchDirectPrompt).toHaveBeenCalledTimes(1);
+    });
+
     it('returns host lifecycle and preference intents without executing host policy', async () => {
         const { service, tab, callbacks } = createHarness();
         const cases = [

@@ -36,6 +36,21 @@ describe('portable launcher projection', () => {
         toolSelection: { registered: [{ name: 'read' }], disabled: ['write'] },
     };
 
+    it('binds Persistent controls to the visible active tab and includes compaction in the busy gate', () => {
+        const persistentMode = {
+            sessionId: 'session', armed: true, busy: false, supported: true,
+            limits: { minutes: 30, maxContinuations: 8 },
+        };
+        const input = {
+            tabs: [first, second], visibleTabIds: new Set(['second']), recentSessions: [],
+            activeTabId: 'second', notificationSettings, active: { ...active, persistentMode },
+        };
+        expect(projectLauncherState(input).persistentMode).toEqual({ ...persistentMode, tabId: 'second', busy: true });
+        expect(projectLauncherState({ ...input, activeTabId: 'first' }).persistentMode).toBeUndefined();
+        const unsupported = { ...active, persistentMode: { ...persistentMode, supported: false } };
+        expect(projectLauncherState({ ...input, active: unsupported }).persistentMode).toBeUndefined();
+    });
+
     it('projects only visible tabs and marks matching history sessions open', () => {
         const state = projectLauncherState({
             tabs: [first, second],
