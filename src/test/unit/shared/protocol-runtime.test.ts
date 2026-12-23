@@ -28,10 +28,15 @@ describe('chat protocol runtime validation', () => {
         expect(isAgentClientMessage({ type: 'persistentGoalControl', action: 'start' })).toBe(false);
     });
 
-    it('bounds persistent goal budgets at the protocol boundary', () => {
+    it('accepts unlimited and uncapped whole-number goal budgets but rejects invalid input', () => {
         const limits = { type: 'persistentGoalControl', action: 'limits', maxContinuations: 8, minutes: 30 };
         expect(isAgentClientMessage(limits)).toBe(true);
-        for (const change of [{ minutes: 0 }, { minutes: 121 }, { maxContinuations: -1 }, { maxContinuations: 33 }, { minutes: 1.5 }]) {
+        for (const change of [{ minutes: 0 }, { maxContinuations: -1 }, { minutes: -4, maxContinuations: 0.5 }]) {
+            expect(isAgentClientMessage({ ...limits, ...change })).toBe(true);
+        }
+        expect(isAgentClientMessage({ ...limits, minutes: 121, maxContinuations: 33 })).toBe(true);
+        expect(isAgentClientMessage({ ...limits, minutes: 40_000, maxContinuations: 10_000 })).toBe(true);
+        for (const change of [{ minutes: '' }, { minutes: null }, { maxContinuations: 33.5 }, { minutes: 1.5 }]) {
             expect(isAgentClientMessage({ ...limits, ...change })).toBe(false);
         }
     });

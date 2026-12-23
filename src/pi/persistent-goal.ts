@@ -2,11 +2,14 @@ import type { AgentSession, ExtensionAPI, SessionManager } from '@earendil-works
 import { Type } from 'typebox';
 import { findLastAssistantMessage, turnCompletionOutcome } from '../core/chat/chat-event-policy';
 import type { PersistentGoal, PersistentGoalLimits } from '../shared/agent-protocol';
-import { DEFAULT_GOAL_LIMITS, validGoalLimits } from '../shared/persistent-goal';
+import { DEFAULT_GOAL_LIMITS, normalizeGoalLimits } from '../shared/persistent-goal';
 
 const ENTRY = 'pi-code.persistent-goal';
 const REMINDER = 'pi-code.goal-reminder';
 const LIMITS_ENTRY = 'pi-code.goal-limits';
+// Node turns longer delays into a 1 ms timeout. Only bound each timer, not the goal.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+type GoalRun = { timer?: ReturnType<typeof setTimeout> };
 export const GOAL_TOOL = 'complete_goal';
 
 /** One per SDK session. Only an explicit user submission can arm a run, never replay. */
@@ -14,7 +17,8 @@ export class PersistentGoals {
     private current?: PersistentGoal;
     private budget: PersistentGoalLimits = DEFAULT_GOAL_LIMITS;
     private armed = false;
-    private timer?: ReturnType<typeof setTimeout>;
+    // A run owns preflight and cleanup even when no timeout is configured.
+    private activeRun?: GoalRun;
     private api?: ExtensionAPI;
     private needsMarker = false;
     private preflight = false;
@@ -31,8 +35,8 @@ export class PersistentGoals {
     }
 
     setLimits(limits: PersistentGoalLimits): void {
-        if (this.timer || !this.api || !validGoalLimits(limits)) throw new Error('Cannot apply these goal limits.');
-        const budget = { maxContinuations: limits.maxContinuations, minutes: limits.minutes };
+        const budget = normalizeGoalLimits(limits);
+        if (this.activeRun || !this.api || !budget) throw new Error('Cannot apply these goal limits.');
         this.api.appendEntry(LIMITS_ENTRY, budget);
         this.budget = budget;
     }
@@ -52,7 +56,7 @@ export class PersistentGoals {
             if (entry.type !== 'custom') continue;
             if (!foundLimits && entry.customType === LIMITS_ENTRY) {
                 foundLimits = true;
-                if (validGoalLimits(entry.data)) this.budget = entry.data;
+                this.budget = normalizeGoalLimits(entry.data) ?? DEFAULT_GOAL_LIMITS;
             }
             if (foundGoal || entry.customType !== ENTRY) continue;
             foundGoal = true; // A clear/completion tombstone masks earlier goals.
@@ -109,7 +113,9 @@ export class PersistentGoals {
             if (ctx.signal?.aborted || event.outcome !== 'completed' || !last || turnCompletionOutcome(last) !== 'completed') {
                 return this.pause('Run interrupted or failed');
             }
-            if (goal.continuations >= this.budget.maxContinuations) return this.pause('Continuation limit reached');
+            if (this.budget.maxContinuations > 0 && goal.continuations >= this.budget.maxContinuations) {
+                return this.pause('Continuation limit reached');
+            }
             if (pi.getThinkingLevel() !== goal.thinkingLevel || !pi.getActiveTools().includes(GOAL_TOOL)) {
                 return this.pause('Thinking level or tool availability changed');
             }
@@ -132,25 +138,38 @@ export class PersistentGoals {
         session: AgentSession, goal: string, previous: PersistentGoal | undefined,
         submit: () => Promise<void>, onNoRun: () => Promise<void>,
     ): Promise<void> {
-        if (!this.api || session.isStreaming || session.isCompacting || this.timer || this.current !== previous || this.running) {
+        if (!this.api || session.isStreaming || session.isCompacting || this.activeRun || this.current !== previous || this.running) {
             throw new Error('The chat or goal changed before submission. Try again when idle.');
         }
         this.api.setActiveTools([...this.api.getActiveTools(), GOAL_TOOL]);
         if (!this.api.getActiveTools().includes(GOAL_TOOL)) throw new Error('The complete_goal tool is unavailable.');
         this.armed = false;
-        this.current = { text: goal, status: 'running', thinkingLevel: session.thinkingLevel, continuations: 0, startedAt: Date.now() };
+        const startedAt = Date.now();
+        this.current = { text: goal, status: 'running', thinkingLevel: session.thinkingLevel, continuations: 0, startedAt };
         this.needsMarker = true;
         this.preflight = true;
-        const timer = this.timer = setTimeout(() => {
-            this.pause('Time limit reached');
-            void session.abort().catch(error => this.log(`Goal timeout abort failed: ${error}`));
-        }, this.budget.minutes * 60_000);
+        const run: GoalRun = {};
+        this.activeRun = run;
+        if (this.budget.minutes > 0) {
+            const deadline = startedAt + this.budget.minutes * 60_000;
+            const checkDeadline = () => {
+                if (this.activeRun !== run) return;
+                const remaining = deadline - Date.now();
+                if (remaining > 0) {
+                    run.timer = setTimeout(checkDeadline, Math.min(remaining, MAX_TIMER_DELAY_MS));
+                    return;
+                }
+                this.pause('Time limit reached');
+                void session.abort().catch(error => this.log(`Goal timeout abort failed: ${error}`));
+            };
+            checkDeadline();
+        }
         try {
             await submit();
         } finally {
             // Prompt preflight may reject without ever emitting agent_settled. A new
             // run may already own the session by the time the old promise resolves.
-            if (this.timer === timer) {
+            if (this.activeRun === run) {
                 if (this.needsMarker) this.current = previous;
                 this.finish('Could not start the goal');
                 await onNoRun();
@@ -188,10 +207,10 @@ export class PersistentGoals {
     }
 
     private finish(reason: string): void {
-        if (!this.timer) return;
+        if (!this.activeRun) return;
         this.preflight = false;
-        clearTimeout(this.timer);
-        this.timer = undefined;
+        clearTimeout(this.activeRun.timer);
+        this.activeRun = undefined;
         this.pause(reason);
         this.hideTool();
     }
@@ -199,8 +218,8 @@ export class PersistentGoals {
     dispose(): void {
         this.armed = false;
         this.preflight = false;
-        clearTimeout(this.timer);
-        this.timer = undefined;
+        clearTimeout(this.activeRun?.timer);
+        this.activeRun = undefined;
         this.current = undefined;
         this.api = undefined;
     }

@@ -1,6 +1,5 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { MAX_GOAL_CONTINUATIONS, MAX_GOAL_MINUTES } from './persistent-goal';
 import type {
     AgentClientMessage,
     AgentServerMessage,
@@ -19,6 +18,10 @@ import {
 
 const StrictObject = { additionalProperties: false } as const;
 const NonEmptyString = Type.String({ minLength: 1 });
+const GoalLimitSchema = Type.Union([
+    Type.Number({ exclusiveMaximum: 1 }),
+    Type.Integer({ minimum: 1 }),
+]);
 const CacheModeSchema = Type.Union([
     Type.Literal('short'),
     Type.Literal('long'),
@@ -75,8 +78,8 @@ export const AgentClientMessageSchema = Type.Union([
     }, StrictObject),
     Type.Object({
         type: Type.Literal('persistentGoalControl'), action: Type.Literal('limits'),
-        maxContinuations: Type.Integer({ minimum: 1, maximum: MAX_GOAL_CONTINUATIONS }),
-        minutes: Type.Integer({ minimum: 1, maximum: MAX_GOAL_MINUTES }),
+        maxContinuations: GoalLimitSchema,
+        minutes: GoalLimitSchema,
     }, StrictObject),
     Type.Object({ type: Type.Literal('newSession') }, StrictObject),
     Type.Object({ type: Type.Literal('loadSession'), sessionPath: Type.String() }, StrictObject),

@@ -20,8 +20,14 @@ describe('Persistent launcher routing', () => {
         await dispatch({ ...message, sessionId: 'other' });
         await dispatch({ ...message, command: { type: 'prompt', text: 'not a launcher action' } } as any);
         await dispatch({ ...message, command: { type: 'setThinkingLevel', level: 'high' } } as any);
-        await dispatch({ ...message, command: { type: 'persistentGoalControl', action: 'limits', minutes: 0, maxContinuations: 4 } });
+        await dispatch({ ...message, command: { type: 'persistentGoalControl', action: 'limits', minutes: 1.5, maxContinuations: 4 } });
         expect(controller.handleMessage).not.toHaveBeenCalled();
+        const large = { type: 'persistentGoalControl', action: 'limits', minutes: 1440, maxContinuations: 100 } as const;
+        await dispatch({ ...message, command: large });
+        expect(controller.handleMessage).toHaveBeenCalledWith(large, 'tab');
+        const unlimited = { type: 'persistentGoalControl', action: 'limits', minutes: 0, maxContinuations: 0 } as const;
+        await dispatch({ ...message, command: unlimited });
+        expect(controller.handleMessage).toHaveBeenCalledWith(unlimited, 'tab');
         await dispatch(message);
         expect(controller.handleMessage).toHaveBeenCalledWith(message.command, 'tab');
         const pause = { type: 'persistentGoalControl', action: 'pause' } as const;

@@ -195,6 +195,7 @@ export interface TranscriptPage {
     reset?: boolean;
 }
 
+/** Each limit is independent. Values below one are stored as zero (unlimited). */
 export interface PersistentGoalLimits {
     maxContinuations: number;
     minutes: number;

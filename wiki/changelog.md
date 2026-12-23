@@ -12,6 +12,12 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-22 — Direct input and optional Persistent Mode limits
+
+- **Code:** Replace both limit menus with uncapped numeric fields. Values below one independently disable the timeout or continuation cap and show a yellow warning. Schedule long waits in chunks to avoid timer overflow.
+- **Wiki:** Update `launcher-view`, `message-protocol` and `session-lifecycle` for input validation, saved zero values, long deadlines and cleanup without a timer.
+- **Escalations:** none.
+
 ## 2026-12-22 — Model-aware Persistent Mode visibility
 
 - **Code:** Hide the entire sidebar section for unsupported models and keep the thinking picker in the chat footer only.

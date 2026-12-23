@@ -89,9 +89,61 @@ describe('Persistent goal with the Pi SDK', () => {
         expect(manager.persistentGoal?.status).toBe('paused');
     });
 
-    it('uses the configured time limit and freezes elapsed time on pause', async () => {
+    it('normalizes sub-one limits, restores them and cleans up after an unlimited run', async () => {
+        const { manager, session, provider, sessionManager } = await setup();
+        manager.setPersistentLimits({ maxContinuations: -3, minutes: 0.5 });
+        const leaf = sessionManager.getLeafId();
+        manager.setPersistentLimits(DEFAULT_GOAL_LIMITS);
+        manager.redoHistoryToLeaf(leaf);
+        expect(manager.persistentLimits).toEqual({ maxContinuations: 0, minutes: 0 });
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        provider.setResponses([
+            () => { vi.advanceTimersByTime(3 * 60 * 60_000); return reply('First'); },
+            ...Array.from({ length: 32 }, () => reply('Not done')),
+            complete(), reply('Verified'),
+        ]);
+        const onNoRun = vi.fn(async () => undefined);
+        const run = manager.promptPersistentGoal('test', undefined, 'Persistent goal: test', undefined, undefined, onNoRun);
+        expect(() => manager.setPersistentLimits(DEFAULT_GOAL_LIMITS)).toThrow();
+        await run;
+        expect(provider.state.callCount).toBe(35);
+        expect(manager.persistentGoal).toBeUndefined();
+        expect(session.getActiveToolNames()).not.toContain('complete_goal');
+        expect(onNoRun).not.toHaveBeenCalled();
+    });
+
+    it('restores large limits and does not overflow a single Node timer', async () => {
+        const { manager, provider, sessionManager } = await setup();
+        const limits = { maxContinuations: 500, minutes: 40_000 };
+        manager.setPersistentLimits(limits);
+        manager.redoHistoryToLeaf(sessionManager.getLeafId());
+        expect(manager.persistentLimits).toEqual(limits);
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        let beforeDeadline: string | undefined;
+        provider.setResponses([() => {
+            vi.advanceTimersByTime(limits.minutes * 60_000 - 1);
+            beforeDeadline = manager.persistentGoal?.status;
+            vi.advanceTimersByTime(1);
+            return reply('Interrupted');
+        }]);
+        await manager.promptPersistentGoal('test', undefined, 'Persistent goal: test');
+        expect(beforeDeadline).toBe('running');
+        expect(manager.persistentGoal).toMatchObject({ status: 'paused', reason: 'Time limit reached' });
+    });
+
+    it('still enforces the continuation budget without a timer', async () => {
+        const { manager, provider, session } = await setup();
+        manager.setPersistentLimits({ maxContinuations: 1, minutes: 0 });
+        provider.setResponses([reply('First'), reply('Second'), reply('Unused')]);
+        await manager.promptPersistentGoal('test', undefined, 'Persistent goal: test');
+        expect(provider.state.callCount).toBe(2);
+        expect(manager.persistentGoal?.reason).toBe('Continuation limit reached');
+        expect(session.getActiveToolNames()).not.toContain('complete_goal');
+    });
+
+    it('enforces the time limit with unlimited continuations and freezes elapsed time on pause', async () => {
         const { manager, provider } = await setup();
-        manager.setPersistentLimits({ maxContinuations: 2, minutes: 5 });
+        manager.setPersistentLimits({ maxContinuations: 0, minutes: 5 });
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         provider.setResponses([() => {
             vi.advanceTimersByTime(5 * 60_000);
@@ -124,7 +176,7 @@ describe('Persistent goal with the Pi SDK', () => {
 
     it.each(['pause', 'clear', 'stop', 'timeout'] as const)('handles %s during work without another request', async action => {
         const { manager, provider } = await setup();
-        if (action === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        if (action === 'timeout') vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         provider.setResponses([() => {
             if (action === 'timeout') vi.advanceTimersByTime(DEFAULT_GOAL_LIMITS.minutes * 60_000);
             else if (action === 'stop') void manager.abort();
@@ -168,10 +220,11 @@ describe('Persistent goal with the Pi SDK', () => {
         expect(manager.isStreaming).toBe(false);
     });
 
-    it('honors Stop while a delayed SDK input hook is still preparing the goal', async () => {
+    it.each([DEFAULT_GOAL_LIMITS, { maxContinuations: 0, minutes: 0 }])('honors Stop during delayed preflight with %o', async limits => {
         let release!: () => void;
         const gate = new Promise<void>(resolve => { release = resolve; });
         const { manager, provider } = await setup(async () => { await gate; return { action: 'continue' }; });
+        manager.setPersistentLimits(limits);
         provider.setResponses([reply('Should not run')]);
         const pending = manager.promptPersistentGoal('test', undefined, 'Persistent goal: test');
         const stop = manager.abort();

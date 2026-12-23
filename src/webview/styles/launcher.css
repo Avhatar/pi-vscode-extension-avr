@@ -174,15 +174,31 @@ body {
     font-size: 0.94em;
     overflow-wrap: anywhere;
 }
-.persistent-body select {
-    width: 7.5em;
+.persistent-setting {
+    --limit-warning: var(--vscode-terminal-ansiYellow, var(--vscode-editorWarning-foreground));
+    row-gap: 2px;
+}
+.persistent-setting input {
+    width: 5.5em;
     max-width: 100%;
     font: inherit;
-    background: var(--vscode-dropdown-background);
-    color: var(--vscode-dropdown-foreground);
-    border: 1px solid var(--vscode-dropdown-border, var(--vscode-widget-border));
-    padding: 2px 4px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent);
+    padding: 3px 5px;
 }
+.persistent-setting input:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.persistent-setting input.unlimited {
+    border-color: var(--limit-warning);
+    background: color-mix(in srgb, var(--limit-warning) 20%, var(--vscode-input-background));
+}
+.persistent-limit-hint {
+    flex-basis: 100%;
+    text-align: right;
+    font-size: 0.9em;
+    color: var(--vscode-editorWarning-foreground);
+}
+.persistent-limit-hint:empty { display: none; }
 .persistent-body :disabled { opacity: 0.65; cursor: not-allowed; }
 .persistent-text {
     white-space: pre-wrap;

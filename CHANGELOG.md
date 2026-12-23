@@ -10,6 +10,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - In OpenAI and Codex GPT chats, turn on **∞ Persistent Mode** in the Pi Code sidebar and send your goal as a normal chat message, or use `/persistent <goal>` or `/goal <goal>`. The sidebar section appears only for supported models and shows the goal, progress, help and adjustable limits, with controls to pause, resume or clear the goal. It uses the Thinking level selected below the chat. Each start or resume defaults to eight automatic continuations or 30 minutes and can use more tokens. Reopened chats restore goals on pause.
 
+### Changed
+- Type any positive whole number for either Persistent Mode limit. Enter 0 or any number below 1 to remove that limit. A yellow field and an “∞ Limit removed” hint show which limits are off.
+
 ## [0.76.0] - 2026-12-17
 
 ### Added

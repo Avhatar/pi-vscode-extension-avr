@@ -4,7 +4,7 @@ import type {
     RegisteredToolInfo, ToolSelectionSnapshot, LauncherSubagentRun,
     LauncherSubagentStatus, LauncherSubagentSnapshot,
 } from '../shared/protocol';
-import { MAX_GOAL_CONTINUATIONS, MAX_GOAL_MINUTES, PERSISTENT_GOAL_HELP } from '../shared/persistent-goal';
+import { normalizeGoalLimit, PERSISTENT_GOAL_HELP } from '../shared/persistent-goal';
 
 declare function acquireVsCodeApi(): {
     postMessage(message: LauncherClientMessage): void;
@@ -88,6 +88,7 @@ interface RenderPreservation {
     subagentsBodyScrollTop: number;
     toolsBodyScrollTop: number;
     goalFocus?: string;
+    goalDraft?: string;
     goalHelpOpen: boolean;
     goalScroll: number;
     goalSession?: string;
@@ -109,6 +110,7 @@ function captureRenderState(): RenderPreservation {
         subagentsBodyScrollTop: subagentsBody?.scrollTop ?? 0,
         toolsBodyScrollTop: body?.scrollTop ?? 0,
         goalFocus: root?.querySelector<HTMLElement>('.persistent-section :focus')?.id,
+        goalDraft: root?.querySelector<HTMLInputElement>('.persistent-setting input:focus[data-editing]')?.value,
         goalHelpOpen: root?.querySelector<HTMLDetailsElement>('.persistent-section details')?.open ?? false,
         goalScroll: root?.querySelector('.persistent-text')?.scrollTop ?? 0,
         goalSession: root?.querySelector<HTMLElement>('.persistent-section')?.dataset.sessionId,
@@ -135,7 +137,14 @@ function restoreRenderState(prev: RenderPreservation): void {
         if (details) details.open = prev.goalHelpOpen;
         const text = persistent.querySelector('.persistent-text');
         if (text) text.scrollTop = prev.goalScroll;
-        if (prev.goalFocus) document.getElementById(prev.goalFocus)?.focus({ preventScroll: true });
+        if (prev.goalFocus) {
+            const control = document.getElementById(prev.goalFocus);
+            if (control instanceof HTMLInputElement && !control.disabled && prev.goalDraft !== undefined) {
+                control.value = prev.goalDraft;
+                control.dispatchEvent(new Event('input'));
+            }
+            control?.focus({ preventScroll: true });
+        }
     }
     if (prev.toolsSearchFocused) {
         const search = root.querySelector('.tools-search') as HTMLInputElement | null;
@@ -290,7 +299,7 @@ function renderPersistentMode(): HTMLElement | undefined {
         const clock = el('span', 'persistent-clock');
         if (running && goal.startedAt !== undefined) clock.dataset.startedAt = String(goal.startedAt);
         clock.textContent = formatElapsed(running && goal.startedAt !== undefined ? Date.now() - goal.startedAt : goal.elapsedMs ?? 0);
-        progress.append(el('span', '', `${goal.continuations} / ${limits.maxContinuations} continuations`), clock);
+        progress.append(el('span', '', `${goal.continuations} / ${limits.maxContinuations || '∞'} continuations`), clock);
         body.appendChild(progress);
         const actions = el('div', 'persistent-actions');
         const addAction = (action: 'resume' | 'pause' | 'clear', label: string, disabled = false) => {
@@ -312,22 +321,54 @@ function renderPersistentMode(): HTMLElement | undefined {
         : 'Switch on to use your next chat message as a goal.'));
 
     const selectedLimits = { ...limits };
-    const budget = (key: keyof typeof limits, title: string, max: number) => {
+    const budget = (key: keyof typeof limits, title: string) => {
         const row = el('label', 'persistent-setting');
-        const field = el('select');
+        const field = el('input');
         field.id = `persistent-${key}`;
+        field.type = 'number';
+        field.step = 'any';
+        field.title = 'Enter a positive whole number, or 0 for unlimited.';
         field.disabled = busy || running;
-        for (let i = 1; i <= max; i++) field.add(new Option(String(i), String(i)));
         field.value = String(limits[key]);
-        field.addEventListener('change', () => {
-            selectedLimits[key] = Number(field.value);
+        const hint = el('small', 'persistent-limit-hint');
+        hint.id = `${field.id}-hint`;
+        hint.setAttribute('aria-live', 'polite');
+        field.setAttribute('aria-describedby', hint.id);
+        const updateHint = () => {
+            const value = normalizeGoalLimit(field.valueAsNumber);
+            field.classList.toggle('unlimited', value === 0);
+            field.setAttribute('aria-invalid', String(value === undefined));
+            hint.textContent = value === 0 ? '∞ Limit removed' : value === undefined ? field.title : '';
+        };
+        const commit = () => {
+            if (!field.isConnected || field.disabled) return;
+            const value = normalizeGoalLimit(field.valueAsNumber);
+            delete field.dataset.editing;
+            field.value = String(value ?? selectedLimits[key]);
+            updateHint();
+            if (value === undefined || value === selectedLimits[key]) return;
+            selectedLimits[key] = value;
             send({ type: 'persistentGoalControl', action: 'limits', ...selectedLimits });
+        };
+        field.addEventListener('input', () => {
+            field.dataset.editing = 'true';
+            updateHint();
         });
-        row.append(el('span', '', title), field);
+        field.addEventListener('change', commit);
+        // Restoring an edit after a sidebar refresh resets the browser's change baseline.
+        field.addEventListener('blur', () => { if (field.dataset.editing) commit(); });
+        field.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                commit();
+            }
+        });
+        updateHint();
+        row.append(el('span', '', title), field, hint);
         body.appendChild(row);
     };
-    budget('maxContinuations', 'Max continuations', MAX_GOAL_CONTINUATIONS);
-    budget('minutes', 'Time limit (min)', MAX_GOAL_MINUTES);
+    budget('maxContinuations', 'Max continuations');
+    budget('minutes', 'Time limit (min)');
     body.appendChild(el('div', 'persistent-hint', 'Automatic continuations use extra tokens and may cost more.'));
     const help = el('details');
     const summary = el('summary', '', 'How it works');
