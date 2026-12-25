@@ -63,6 +63,8 @@ export interface SessionResourcePaths {
 export interface SessionExtensionPort {
     createLspExtension(enabled: boolean): ((api: any) => void) | undefined;
     syncClaudeCodeMcpImport?(enabled: boolean): { changed: boolean; path: string };
+    /** Apply this host's workspace trust to project MCP servers in parent sessions. */
+    readonly useWorkspaceTrustForMcp?: boolean;
 }
 
 export interface SessionCodexUsagePort {

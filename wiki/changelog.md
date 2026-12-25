@@ -12,6 +12,18 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-24 — Use VS Code Workspace Trust for project MCP servers
+
+- **Code:** Replace per-server prompts with session-scoped automatic admission for trusted workspaces. Preserve disabled entries and block unapproved project script calls separately.
+- **Wiki:** Update `platform-ports`, `vscode-session-platform`, `session-lifecycle` and `bundled-pi-packages` for the host policy and script guard.
+- **Escalations:** none.
+
+## 2026-12-24 — Project MCP approval in VS Code
+
+- **Code:** Review project servers before binding the bundled adapter, persist explicit approvals through the adapter and share the host trust decision across loader and session.
+- **Wiki:** Update `platform-ports`, `vscode-session-platform`, `session-lifecycle` and `bundled-pi-packages` for the consent hook, prompt lifecycle, trust and storage.
+- **Escalations:** none.
+
 ## 2026-12-24 — First chat in a new workspace
 
 - **Code:** Create the SDK-selected directory before acquiring a new session's sidecar lock without touching the JSONL file or changing history restore.

@@ -20,6 +20,8 @@ Five classes plus one factory:
 
 The `NodeSessionLock` choice matters. Both hosts (VS Code, standalone Electron) create it against the same file naming rule (`<sessionPath>.pi-code.lock`) so a running Electron desktop app cannot open the same session file as a running VS Code window. The `applicationId` distinguishes owners in the lock payload — `'pi-code-vscode'` for this factory, `'pi-code-node'` for the Node factory.
 
+`extensions.useWorkspaceTrustForMcp` opts VS Code into automatic project MCP server admission. The session manager checks the current workspace root and `workspace.isTrusted()` before enabling the adapter's session flag. There is no per-server consent dialog or persistent approval write.
+
 The LSP hook (`extensions.createLspExtension(enabled)`) constructs an ExtensionFactory when the `pi-code.lsp.enabled` setting is true; the MCP-import hook (`extensions.syncClaudeCodeMcpImport?(enabled)`) reads the user's Claude Code MCP config once and imports servers into Pi.
 
 ## Keywords
@@ -43,6 +45,7 @@ The LSP hook (`extensions.createLspExtension(enabled)`) constructs an ExtensionF
 - `get<Key extends keyof SessionSettingValues>(key, fallback)`
 - `SecretStore.{get, store, delete}`
 - `showWarning(message)`, `selectModel(models, placeHolder)`
+- `useWorkspaceTrustForMcp` — VS Code host policy for parent sessions
 
 **Attributes / markers:**
 - Config namespace: `'pi-code'` — hardcoded in `VsCodeSessionSettings`; do not template
@@ -67,7 +70,7 @@ The LSP hook (`extensions.createLspExtension(enabled)`) constructs an ExtensionF
 
 - **Rule — the config namespace is `'pi-code'`.** Do not read from arbitrary namespaces; the manifest reserves this one, and settings must match.
 - **Rule — session-lock `applicationId` must not collide across hosts.** VS Code uses `'pi-code-vscode'`; Node uses `'pi-code-node'`. If a third host is ever added, invent a new suffix.
-- **Pattern — warnings are cheap; do not `await` them.** `vscode.window.showWarningMessage` returns a Promise resolving to the button the user clicked; the adapter drops it because callers never use the result.
+- **Pattern — informational warnings are fire-and-forget.** `showWarning` does not wait for a user decision.
 - **Pattern — `selectModel` returns undefined on cancel.** Callers must handle the null case; do not throw.
 - **Pitfall — `VsCodeWorkspacePort.getRoot()` may be undefined.** Behavior when no workspace is open is a legitimate use case (single-file editing). The core handles it; do not fabricate a fallback root here.
 - **Pitfall — `VsCodeSessionSettings.get` returns the fallback if the key is unset.** Do not conflate "returned fallback" with "read successful" in downstream code; the difference is invisible.

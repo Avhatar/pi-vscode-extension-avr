@@ -27,7 +27,7 @@ Six ports cover the whole surface.
 - `settings: SessionSettingsPort` — `get<Key>(key, fallback)` typed against `SessionSettingValues`.
 - `dialogs: SessionDialogPort` — `showWarning(message)`, `selectModel(models, placeHolder)`.
 - `resources: SessionResourcePaths` — `bundledPiPackagePaths: string[]`.
-- `extensions?: SessionExtensionPort` — `createLspExtension(enabled)`, `syncClaudeCodeMcpImport?(enabled)`.
+- `extensions?: SessionExtensionPort` — `createLspExtension(enabled)`, `syncClaudeCodeMcpImport?(enabled)`, and `useWorkspaceTrustForMcp?` to opt a host into session-scoped project server admission based on workspace trust.
 - `codexUsage: SessionCodexUsagePort` — `updateFromHeaders(headers)`.
 - `sessionLocks: SessionLockPort` — `acquire(sessionPath)`, `recoverStale(sessionPath, expectedOwnerId)` returning `SessionLockHandle` (`{ sessionPath, owner, release() }`); errors surface as `SessionLockConflictError` with a `SessionLockConflict` payload. `expectedOwnerId` may be `undefined`, which recovers an unreadable lock only while it stays unidentifiable. Session-opening code calls [`acquireSessionLock`](../../07-safety-and-reversibility/writable-session-lock/writable-session-lock.md) rather than the port directly, so the reclaim decision lives in one place.
 

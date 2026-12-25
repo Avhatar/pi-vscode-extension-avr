@@ -115,6 +115,7 @@ export function createVsCodeSessionRuntimePorts(
         extensions: {
             createLspExtension: (enabled) => createLspExtension({ enabled }),
             syncClaudeCodeMcpImport,
+            useWorkspaceTrustForMcp: true,
         },
         codexUsage,
         sessionLocks: new NodeSessionLock({ applicationId: 'pi-code-vscode' }),

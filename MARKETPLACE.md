@@ -21,7 +21,7 @@ Open the **Changelog** tab or type `/changelog` in chat for all changes since **
 
 - **Claude Code-style ergonomics.** Chats are normal editor tabs — split, drag into another editor group, move into a separate window, restore across `Reload Window`. Multiple chats run in parallel, each with its own history, file changes, and checkpoints.
 - **Bring your own model.** Connect a supported provider with an API key or sign in with a supported subscription.
-- **Web access and MCP servers out of the box.** Web search, page/PDF/YouTube fetch, and any MCP server you declare in `.mcp.json` work immediately after install. No CLI step — bundled extensions load from the VSIX without a global install step. Optionally import your Claude Code MCP servers with one checkbox.
+- **Web access and MCP servers out of the box.** Web search and page/PDF/YouTube fetch are built in. Enabled project MCP servers use VS Code Workspace Trust, without a separate Pi CLI or individual server prompts. Optionally import your Claude Code MCP servers with one checkbox.
 - **Plan-before-execute.** Optional Plan Mode gives the agent persistent guidance to study change-heavy tasks, present a plan, and wait for your approval before executing — while answering simple questions directly.
 - **Semantic code navigation.** Opt-in Language Server tools let the agent ask your existing language extension (C#, rust-analyzer, Pylance, TypeScript, gopls, clangd) for references, definitions, implementations, call hierarchy, and workspace symbols instead of guessing from grep.
 - **Made for non-engineers too.** Inline diffs, per-turn checkpoints, image attachments, per-turn timing, and a per-chat ToDo make the agent legible — you can see exactly what it's doing and undo any step.
@@ -106,6 +106,8 @@ A dedicated settings panel handles API keys, default model, thinking level, ToDo
 
 ### Bundled web access and MCP
 `web_search`, `fetch_content` (web pages, GitHub, YouTube transcripts, remote and local PDFs, local videos), and `get_search_content` ship inside the extension as the bundled `pi-web-access` package. In automatic mode, search uses OpenAI when suitable and available, then falls back through Exa, Brave, Parallel, Tavily, Perplexity, and Gemini; Exa MCP works without an API key. The bundled `pi-mcp-adapter` picks up servers from `.mcp.json` / `.pi/mcp.json` automatically. Enable `pi-code.mcp.importClaudeCode` in settings to add a managed compatibility import that references your user-level Claude Code MCP servers — server definitions and credentials stay in your Claude config; only an import entry is written to Pi's global MCP config.
+
+Review MCP configuration before trusting a workspace: new or changed server commands can run automatically with your permissions. Restricted workspaces do not start project MCP servers, and explicitly disabled entries remain disabled.
 
 ### Chat renaming
 Use the pencil button in a chat panel or type `/name <new name>` to rename a chat locally without contacting the model. The name is reused in the editor tab and launcher history. Renamed chats keep their full conversation history, tracked file changes, and checkpoint state.

@@ -17,6 +17,12 @@ The paths are then handed to `DefaultResourceLoader.additionalExtensionPaths` in
 
 Bundled packages may declare `pi.skills` we did not opt into — pi-web-access shipped a `librarian` research skill before 0.14; the retained filter currently matches nothing. Pi Code hides those at the loader boundary via `DefaultResourceLoader.skillsOverride`: [`filterBundledPackageSkills`](../../../../src/pi/bundled-packages.ts#L50) drops any skill whose name is in [`HIDDEN_BUNDLED_PACKAGE_SKILLS`](../../../../src/pi/bundled-packages.ts#L37) **and** whose `filePath` physically lives inside one of the bundled package directories. A same-named skill in `.agents/skills` or `~/.pi/agent/skills` is never hidden. The package's extension tools keep loading; only the skill disappears from the agent's skill list and the `/` menu.
 
+## Role — workspace trust for project MCP servers
+
+Trusted VS Code parent sessions set the bundled adapter's `mcp-project-servers` flag to `allow` before binding extensions. Newly discovered or changed project servers need no per-server prompt. The adapter still owns disabled entries, lazy discovery, authentication and individual tool approvals. Restricted projects stay blocked even with a global allow policy. Pi Code does not write `mcp-project-approvals.json` or change global settings to grant access.
+
+Adapter 7's flag covers project `scriptTools` as well. [createMcpScriptGuard](../../../../src/pi/mcp/workspace-trust.ts) checks the adapter's normal policy without that flag at `session_start` and blocks calls to unapproved scripts by their direct and gateway names. Keep the bundled `dist/config.js` and `dist/project-server-trust.js` helpers and verify them on adapter upgrades.
+
 ## Role — packaging constraints
 
 The mechanism only works if the VSIX actually contains the packages. Four rules:

@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import * as process from 'node:process';
-import type { AgentSession, AgentSessionEvent, CreateAgentSessionOptions, ModelRuntime, ResourceLoader } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, AgentSessionEvent, CreateAgentSessionOptions, ModelRuntime, ResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { redoBranchToLeaf, rollbackBranchToUserMessage } from './session-history';
 import type { Logger } from '../core/ports/logger';
 import { NOOP_PERF_LOGGER, type PerfLogger } from '../core/ports/perf-logger';
@@ -32,6 +32,7 @@ import { supportsPersistentGoal } from '../shared/persistent-goal';
 import { GOAL_TOOL, PersistentGoals } from './persistent-goal';
 import { createRawRecorderExtension } from './raw-recorder-extension';
 import { createImageCompatGuard } from './image-compat-guard';
+import { createMcpScriptGuard } from './mcp/workspace-trust';
 import { RawRecorder, RawRecorderRegistry } from '../core/raw/raw-recorder';
 import type { RawStoragePort } from '../core/ports/raw-storage';
 import { RAW_SESSION_ONLY_EVENT_KINDS } from '../shared/raw-protocol';
@@ -465,7 +466,7 @@ export class PiSessionManager {
                 'session.createRuntime.createRawRecorder',
                 () => this._createRawRecorderFor(concreteSessionPath),
             );
-            const resourceLoader = await this._perf.time(
+            const { resourceLoader, settingsManager } = await this._perf.time(
                 'session.createRuntime.buildResourceLoader',
                 () => this._buildResourceLoader(cwd, candidateRawRecorder),
             );
@@ -479,6 +480,7 @@ export class PiSessionManager {
                 modelRuntime: this._modelRuntime,
                 sessionManager,
                 resourceLoader,
+                settingsManager,
             };
             if (allowedTools.length > 0) {
                 opts.tools = allowedTools;
@@ -604,10 +606,16 @@ export class PiSessionManager {
         }
     }
 
-    private async _buildResourceLoader(cwd: string, rawRecorder?: RawRecorder): Promise<ResourceLoader> {
+    private async _buildResourceLoader(cwd: string, rawRecorder?: RawRecorder): Promise<{
+        resourceLoader: ResourceLoader;
+        settingsManager: SettingsManager;
+    }> {
         const { DefaultResourceLoader, getAgentDir, SettingsManager } = await import('@earendil-works/pi-coding-agent');
         const agentDir = getAgentDir();
-        const settingsManager = SettingsManager.create(cwd, agentDir);
+        const isTrusted = () => this._ports.workspace.getRoot() === cwd && this._ports.workspace.isTrusted();
+        // Both discovery and session_start must see the host's trust decision. The
+        // SDK otherwise creates a second SettingsManager that trusts projects by default.
+        const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: isTrusted() });
         // Guidelines are read here (per resource-loader rebuild) so a
         // settings change picks up next time `_buildResourceLoader`
         // runs — i.e. on the next chat / loadSession / newSession /
@@ -738,6 +746,9 @@ export class PiSessionManager {
                     this._waitForBackgroundSubagentQuiescence(signal),
             }),
         ];
+        const adapter = this._ports.extensions?.useWorkspaceTrustForMcp && settingsManager.isProjectTrusted()
+            ? bundledPackagePaths.find(path => basename(path) === 'pi-mcp-adapter') : undefined;
+        if (adapter) factories.push(createMcpScriptGuard(adapter));
         if (claudeInfrastructure.active) {
             // User-level Claude context is inspected only after a project marker
             // activates compatibility, preserving the inactive-project boundary.
@@ -799,7 +810,16 @@ export class PiSessionManager {
                 `Bundled Pi packages registered: ${bundledPackagePaths.length} (${bundledPackagePaths.map((p) => p.split(/[\\/]/).pop()).join(', ')})`,
             );
         }
-        return loader;
+        if (!isTrusted()) settingsManager.setProjectTrusted(false);
+        // Scope the adapter's admission flag to this session before session_start.
+        // Disabled entries, connection timing and per-tool permissions stay adapter-owned.
+        const { extensions, runtime } = loader.getExtensions();
+        if (adapter && settingsManager.isProjectTrusted() && extensions.some(ext =>
+            relative(join(adapter, 'index.ts'), ext.resolvedPath) === '' && ext.flags.has('mcp-project-servers'),
+        )) {
+            runtime.flagValues.set('mcp-project-servers', 'allow');
+        }
+        return { resourceLoader: loader, settingsManager };
     }
 
     // Fires session_start to extensions (e.g. pi-mcp-adapter requires this to initialize its server registry).
