@@ -4,7 +4,8 @@ import {
     getModelRuntime,
     reloadCredentials,
 } from '../../../pi/auth';
-import { syncCustomProviders } from '../../../pi/models';
+import { getAvailableModels, syncCustomProviders } from '../../../pi/models';
+import { API_KEY_PROVIDERS } from '../../../shared/providers';
 
 
 describe('auth portable secret store', () => {
@@ -15,13 +16,26 @@ describe('auth portable secret store', () => {
         delete: vi.fn(async () => undefined),
     };
 
-    beforeEach(() => {
-        disposeModelRuntime();
+    beforeEach(async () => {
+        await disposeModelRuntime();
         values.clear();
         vi.clearAllMocks();
     });
 
     afterEach(() => disposeModelRuntime());
+
+    it('reads a secret for every provider in the settings dropdown', async () => {
+        await getModelRuntime(secrets);
+        for (const { id } of API_KEY_PROVIDERS) {
+            expect(secrets.get).toHaveBeenCalledWith(`pi-code.apiKey.${id}`);
+        }
+    });
+
+    it('exposes Google AI Ultra through the OAuth provider list', async () => {
+        const runtime = await getModelRuntime();
+        expect(runtime.getProvider('google-ai-ultra')?.auth.oauth).toBeDefined();
+        expect(runtime.getModel('google-ai-ultra', 'gemini-helium')).toBeDefined();
+    });
 
     it('applies, deduplicates, and removes SecretStorage runtime keys', async () => {
         values.set('pi-code.apiKey.deepseek', 'initial-key');
@@ -47,6 +61,28 @@ describe('auth portable secret store', () => {
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(secrets.get).toHaveBeenCalledWith('pi-code.apiKey.deepseek');
         expect(secrets.store).not.toHaveBeenCalled();
+    });
+
+    it('retires the shared runtime at shutdown and waits for credential writes', async () => {
+        const runtime = await getModelRuntime();
+        let release!: () => void;
+        const writes = new Promise<void>(resolve => { release = resolve; });
+        const dispose = runtime.dispose.bind(runtime);
+        vi.spyOn(runtime, 'dispose').mockImplementation(async () => {
+            await dispose();
+            await writes;
+        });
+        let done = false;
+        const shutdown = Promise.resolve(disposeModelRuntime()).then(() => { done = true; });
+        try {
+            await new Promise(resolve => setImmediate(resolve));
+            expect(runtime.dispose).toHaveBeenCalledOnce();
+            expect(done).toBe(false);
+        } finally {
+            release();
+            await shutdown;
+        }
+        expect(await getModelRuntime()).not.toBe(runtime);
     });
 
     it('coalesces concurrent runtime initialization', async () => {
@@ -108,23 +144,50 @@ describe('auth portable secret store', () => {
         expect(setRuntimeApiKey).toHaveBeenCalledWith('anthropic', 'anthropic-key', expect.anything());
     });
 
+    it.each([
+        ['qwen', 'dashscope-intl.aliyuncs.com', 1.5, 4.5],
+        ['qwen-cn', 'dashscope.aliyuncs.com', 1.413, 4.24],
+    ] as const)('projects current DashScope chat models for %s', async (provider, host, input, output) => {
+        values.set(`pi-code.apiKey.${provider}`, 'test-key');
+        const runtime = await getModelRuntime(secrets);
+        await syncCustomProviders(runtime);
+        const available = getAvailableModels(runtime).filter(model => model.provider === provider);
+        for (const id of ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash']) {
+            expect(available.find(model => model.id === id)).toMatchObject({
+                supportsImages: true,
+                supportedThinkingLevels: ['off', 'low', id === 'qwen4-max' ? 'high' : 'medium', 'xhigh'],
+            });
+            expect(runtime.getModel(provider, id)).toMatchObject({
+                baseUrl: `https://${host}/compatible-mode/v1`,
+                contextWindow: 1_000_000,
+                maxTokens: 131_072,
+                compat: { supportsDeveloperRole: false, supportsStore: false, thinkingFormat: 'qwen', supportsReasoningEffort: true },
+            });
+        }
+        expect(runtime.getModel(provider, 'qwen4-max')?.cost).toMatchObject({ input, output });
+        expect(runtime.getModel(provider, 'qwen3.8-flash')?.cost.cacheRead).toBe(provider === 'qwen' ? 0.016 : 0.014);
+        expect(runtime.getModel(provider, 'qwen3.7-plus')?.cost.tiers).toMatchObject([
+            { inputTokensAbove: 256_000, output: provider === 'qwen' ? 4.8 : 3.301 },
+        ]);
+        expect(runtime.getModel(provider, 'qwen3.6-plus')?.contextWindow).toBe(1_000_000);
+        for (const id of ['qwen3.6-max-preview', 'qwen-turbo', 'qwen-vl-max', 'qwq-plus', 'qwen3-max', 'qwen3-coder-plus']) {
+            expect(runtime.getModel(provider, id)).toBeUndefined();
+        }
+    });
+
     it('projects Qwen only while its SecretStorage override exists', async () => {
-        let qwenKey: string | undefined = 'qwen-secret';
-        const secrets = {
-            get: vi.fn(async (name: string) => name.endsWith('.qwen') ? qwenKey : undefined),
-            store: vi.fn(),
-        };
+        values.set('pi-code.apiKey.qwen', 'qwen-secret');
         const firstRuntime = await getModelRuntime(secrets);
         await syncCustomProviders(firstRuntime);
         expect(firstRuntime.getProviders().some((provider) => provider.id === 'qwen')).toBe(true);
 
-        disposeModelRuntime();
+        await disposeModelRuntime();
         const secondRuntime = await getModelRuntime(secrets);
         expect(secondRuntime).not.toBe(firstRuntime);
         await syncCustomProviders(secondRuntime);
         expect(secondRuntime.getProviders().some((provider) => provider.id === 'qwen')).toBe(true);
 
-        qwenKey = undefined;
+        values.delete('pi-code.apiKey.qwen');
         await reloadCredentials();
         await syncCustomProviders(secondRuntime);
         expect(secondRuntime.getProviders().some((provider) => provider.id === 'qwen')).toBe(false);

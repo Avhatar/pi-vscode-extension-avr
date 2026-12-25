@@ -12,6 +12,18 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-24 — First chat in a new workspace
+
+- **Code:** Create the SDK-selected directory before acquiring a new session's sidecar lock without touching the JSONL file or changing history restore.
+- **Wiki:** Update `session-lifecycle` and `writable-session-lock` with the directory prerequisite for path canonicalization.
+- **Escalations:** none.
+
+## 2026-12-23 — Pi 1.11, regional DashScope catalogs and bundled tools
+
+- **Code:** Use native Astra, Claude 5.6 and Gemini Helium; synchronize manual provider IDs, refresh Qwen, drain SDK credentials on shutdown and preserve fork locations. Upgrade web access and MCP, matching disabled long direct tool names across the adapter migration.
+- **Wiki:** Update `models-and-auth`, `configuration-and-secrets`, `session-lifecycle` and `bundled-pi-packages` for current catalog ownership, prices, runtime lifecycle and migration requirements. Remove obsolete DeepSeek identifiers.
+- **Escalations:** none.
+
 ## 2026-12-22 — Direct input and optional Persistent Mode limits
 
 - **Code:** Replace both limit menus with uncapped numeric fields. Values below one independently disable the timeout or continuation cap and show a yellow warning. Schedule long waits in chunks to avoid timer overflow.

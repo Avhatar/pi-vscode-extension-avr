@@ -1,7 +1,7 @@
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { SecretStore } from '../core/ports/session-platform';
 import { TypedEventEmitter } from '../shared/typed-event';
-import { registerAstraCatalogFallback } from './providers/astra';
+import { API_KEY_PROVIDERS } from '../shared/providers';
 
 const API_KEY_PREFIX = 'pi-code.apiKey.';
 
@@ -19,13 +19,9 @@ const API_KEY_PREFIX = 'pi-code.apiKey.';
 const CREDENTIAL_SYNC_TIMEOUT_MS = 10_000;
 
 const KNOWN_PROVIDERS = [
-    'anthropic', 'openai', 'google', 'deepseek', 'mistral', 'groq',
-    'cerebras', 'xai', 'openrouter', 'fireworks', 'huggingface',
-    'bedrock', 'amazon-bedrock', 'vertex', 'google-vertex',
-    'azure', 'azure-openai-responses',
-    'kimi', 'kimi-coding', 'minimax', 'minimax-cn',
-    'gateway', 'vercel-ai-gateway',
-    'gemini', 'claude', 'zai', 'qwen', 'qwen-cn',
+    ...API_KEY_PROVIDERS.map(({ id }) => id),
+    // Keep reading secrets stored under legacy provider names.
+    'bedrock', 'vertex', 'azure', 'kimi', 'gateway', 'gemini', 'claude',
 ] as const;
 
 let cached: ModelRuntime | undefined;
@@ -81,14 +77,11 @@ export async function getProviderAccessToken(providerId: string): Promise<string
 
 async function createModelRuntime(): Promise<ModelRuntime> {
     const { ModelRuntime: Runtime } = await import('@earendil-works/pi-coding-agent');
-    // Keep catalog initialization offline. The Astra fallback owns the first
-    // refresh so it can observe whether the SDK recomposes an overridden provider.
+    // Keep the initial refresh and later SDK catalog discovery offline.
     const previousOffline = process.env.PI_OFFLINE;
     process.env.PI_OFFLINE = '1';
     try {
-        const runtime = await Runtime.create({ allowModelNetwork: false, refreshOnCreate: false });
-        await registerAstraCatalogFallback(runtime);
-        return runtime;
+        return await Runtime.create({ allowModelNetwork: false });
     } finally {
         if (previousOffline === undefined) delete process.env.PI_OFFLINE;
         else process.env.PI_OFFLINE = previousOffline;
@@ -146,10 +139,13 @@ async function applySecretsToRuntime(runtime: ModelRuntime, secrets: SecretStore
     }
 }
 
-export function disposeModelRuntime(): void {
+/** Only global shutdown owns the runtime shared by every tab and child. */
+export async function disposeModelRuntime(): Promise<void> {
+    if (initialization) await initialization;
+    await secretSync;
+    const runtime = cached;
     cached = undefined;
-    initialization = undefined;
-    secretSync = Promise.resolve();
     cachedSecrets = undefined;
     appliedRuntimeKeys.clear();
+    await runtime?.dispose();
 }

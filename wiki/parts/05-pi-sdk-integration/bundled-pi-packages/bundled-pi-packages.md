@@ -8,14 +8,14 @@ Bundled Pi packages are a policy, not a mechanism. The mechanism is trivial (a h
 
 [`BUNDLED_PI_PACKAGES`](../../../../src/pi/bundled-packages.ts#L11) is a `readonly string[]` naming npm packages that ship in the VSIX. Current entries:
 
-- `pi-web-access` — HTTP fetch / URL tooling extension
-- `pi-mcp-adapter` — MCP adapter Pi extension (independent of the Claude-compat MCP import path)
+- `pi-web-access` 0.49.0 — search, custom readers and local/remote PDF support. Fourteen former built-in search providers were removed; see the [migration recipes](https://github.com/nicobailon/pi-web-access/blob/v0.49.0/docs/custom-providers.md).
+- `pi-mcp-adapter` 7.0.1 — independent of the Claude-compat MCP import path. Semantic search uses Pi credentials and `settings.semanticSearch` instead of `settings.jev` (even for `false`). MCP Tasks require a compatible server with `protocolVersion: "auto"`. The `extract` parameter is absent unless extraction is configured for allowed servers. Direct tool names longer than 64 characters are shortened with a hash; use the displayed names for Pi allowlists.
 
 [`getBundledPiPackagePaths(extensionRoot, log?)`](../../../../src/pi/bundled-packages.ts#L25) resolves each name against `${extensionRoot}/node_modules/<name>`, checks existence, and returns the surviving absolute paths. Missing packages are skipped and logged — a defensive behavior for stale dev checkouts where a listed package was uninstalled without updating the list.
 
 The paths are then handed to `DefaultResourceLoader.additionalExtensionPaths` in [`_buildResourceLoader`](../../../../src/pi/session.ts#L670). The SDK's own package-manager machinery treats each directory as a local `pi-package`: it reads the package's `package.json`, finds the `pi.extensions` and `pi.skills` manifests, and auto-registers whatever the package declares. No separate skills wiring in Pi Code is needed.
 
-Bundled packages may declare `pi.skills` we did not opt into — pi-web-access ships a `librarian` research skill alongside its web tools. Pi Code hides those at the loader boundary via `DefaultResourceLoader.skillsOverride`: [`filterBundledPackageSkills`](../../../../src/pi/bundled-packages.ts#L50) drops any skill whose name is in [`HIDDEN_BUNDLED_PACKAGE_SKILLS`](../../../../src/pi/bundled-packages.ts#L37) **and** whose `filePath` physically lives inside one of the bundled package directories. A same-named skill in `.agents/skills` or `~/.pi/agent/skills` is never hidden. The package's extension tools keep loading; only the skill disappears from the agent's skill list and the `/` menu.
+Bundled packages may declare `pi.skills` we did not opt into — pi-web-access shipped a `librarian` research skill before 0.14; the retained filter currently matches nothing. Pi Code hides those at the loader boundary via `DefaultResourceLoader.skillsOverride`: [`filterBundledPackageSkills`](../../../../src/pi/bundled-packages.ts#L50) drops any skill whose name is in [`HIDDEN_BUNDLED_PACKAGE_SKILLS`](../../../../src/pi/bundled-packages.ts#L37) **and** whose `filePath` physically lives inside one of the bundled package directories. A same-named skill in `.agents/skills` or `~/.pi/agent/skills` is never hidden. The package's extension tools keep loading; only the skill disappears from the agent's skill list and the `/` menu.
 
 ## Role — packaging constraints
 

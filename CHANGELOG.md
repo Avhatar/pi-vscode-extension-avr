@@ -8,10 +8,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Select Claude Opus 5.6, Claude Sonnet 5.6 and Gemini Helium where available, or sign in with Google AI Ultra from Settings.
+- Use Qwen4 Max, Qwen3.8 Max and Flash, and Qwen3.7 Max, Plus and Flash with a DashScope International or China key.
+- Read local PDFs, configure custom search providers and page readers, and run background jobs on MCP servers that support Tasks.
 - In OpenAI and Codex GPT chats, turn on **∞ Persistent Mode** in the Pi Code sidebar and send your goal as a normal chat message, or use `/persistent <goal>` or `/goal <goal>`. The sidebar section appears only for supported models and shows the goal, progress, help and adjustable limits, with controls to pause, resume or clear the goal. It uses the Thinking level selected below the chat. Each start or resume defaults to eight automatic continuations or 30 minutes and can use more tokens. Reopened chats restore goals on pause.
 
 ### Changed
+- Pi 1.11 now supplies GPT-6.3 Astra directly for OpenAI and Codex. The refreshed catalog drops some older IDs, including GPT-5 and Claude Sonnet 4.5; choose a current model if a saved selection is no longer available.
+- DashScope now uses regional price estimates, updated context limits and model-specific thinking options. Retired and unlisted IDs no longer appear in the direct Qwen catalog.
+- Web search 0.49 replaces 14 built-in search providers with custom configuration where available. See the [migration recipes](https://github.com/nicobailon/pi-web-access/blob/v0.49.0/docs/custom-providers.md).
+- MCP adapter 7.0.1 uses Pi credentials for semantic search. Replace `settings.jev` with `settings.semanticSearch` (including `false`) and use the shortened names for tools over 64 characters in allowlists.
 - Type any positive whole number for either Persistent Mode limit. Enter 0 or any number below 1 to remove that limit. A yellow field and an “∞ Limit removed” hint show which limits are off.
+
+### Fixed
+- Opening the first chat in a new workspace no longer fails with `ENOENT` when its session directory does not yet exist.
 
 ## [0.76.0] - 2026-12-17
 

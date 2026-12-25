@@ -12,7 +12,7 @@ Use the [Pi coding agent](https://pi.dev/) in ordinary VS Code editor tabs. Brin
 **0.75.0 — drag files into chat, try new models, and see more accurate context costs.**
 
 - Drop files and images anywhere in the chat panel. They stay in your draft until you send it.
-- Pick **GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, or Claude Fable 5.2** when available through your provider.
+- Pick **GPT-6.3 Astra, Claude Opus 5.6, Claude Sonnet 5.6, Gemini Helium, or Qwen4 Max** when available through your provider.
 - Use your **ChatGPT account's Codex context allowance** without a false surcharge warning. With a direct OpenAI API key, the context picker still defaults to the cheaper window and offers up to 1,050,000 tokens on the new GPT models.
 
 Open the **Changelog** tab or type `/changelog` in chat for all changes since **0.74.0**, including the new prompt-cache warming default and how to opt out.
@@ -102,10 +102,10 @@ The `cache: …` chip selects the requested retention where the provider support
 Two opt-in toggles in the launcher sidebar, both off by default: **Show Popup** displays a native toast outside VS Code when an agent turn finishes, and **Play Sound** plays the standard Windows notification sound. Both use PowerShell and are currently Windows-only; non-Windows platforms log a notice instead.
 
 ### Settings page with OAuth login
-A dedicated settings panel handles API keys, default model, thinking level, ToDo behaviour, subagents, Claude compatibility controls, Raw Mode recording, performance diagnostics and prewarm, Claude Code MCP import, Language Server tools, file-mention indexing, and chat appearance. Provider credentials entered there are stored via VS Code's `SecretStorage` — never in `settings.json`. The same panel hosts OAuth sign-in for Anthropic Claude (Pro/Max), ChatGPT (Plus/Pro/Codex), GitHub Copilot, Gemini CLI, and Antigravity, with a manual paste-the-code fallback when the local OAuth callback can't be reached.
+A dedicated settings panel handles API keys, default model, thinking level, ToDo behaviour, subagents, Claude compatibility controls, Raw Mode recording, performance diagnostics and prewarm, Claude Code MCP import, Language Server tools, file-mention indexing, and chat appearance. Provider credentials entered there are stored via VS Code's `SecretStorage` — never in `settings.json`. The same panel hosts OAuth sign-in for Anthropic Claude (Pro/Max), ChatGPT (Plus/Pro/Codex), GitHub Copilot, and Google AI Ultra, with a manual paste-the-code fallback when the local OAuth callback can't be reached.
 
 ### Bundled web access and MCP
-`web_search`, `fetch_content` (web pages, GitHub, YouTube transcripts, PDFs, local videos), and `get_search_content` ship inside the extension as the bundled `pi-web-access` package. In automatic mode, search uses OpenAI when suitable and available, then falls back through Exa, Brave, Parallel, Tavily, Perplexity, and Gemini; Exa MCP works without an API key. The bundled `pi-mcp-adapter` picks up servers from `.mcp.json` / `.pi/mcp.json` automatically. Enable `pi-code.mcp.importClaudeCode` in settings to add a managed compatibility import that references your user-level Claude Code MCP servers — server definitions and credentials stay in your Claude config; only an import entry is written to Pi's global MCP config.
+`web_search`, `fetch_content` (web pages, GitHub, YouTube transcripts, remote and local PDFs, local videos), and `get_search_content` ship inside the extension as the bundled `pi-web-access` package. In automatic mode, search uses OpenAI when suitable and available, then falls back through Exa, Brave, Parallel, Tavily, Perplexity, and Gemini; Exa MCP works without an API key. The bundled `pi-mcp-adapter` picks up servers from `.mcp.json` / `.pi/mcp.json` automatically. Enable `pi-code.mcp.importClaudeCode` in settings to add a managed compatibility import that references your user-level Claude Code MCP servers — server definitions and credentials stay in your Claude config; only an import entry is written to Pi's global MCP config.
 
 ### Chat renaming
 Use the pencil button in a chat panel or type `/name <new name>` to rename a chat locally without contacting the model. The name is reused in the editor tab and launcher history. Renamed chats keep their full conversation history, tracked file changes, and checkpoint state.
@@ -124,7 +124,7 @@ Full prewarm uses extra memory and may fetch model metadata even in windows wher
 2. **Open** the Pi Code icon in the activity bar — that's the launcher sidebar with **+ New chat**, **Settings**, history, and per-chat ToDo.
 3. **Connect a provider** in *Settings* (gear icon, top-right of the launcher):
    - paste an API key for any supported provider, **or**
-   - click the **Sign in** button next to your subscription provider (Claude Pro/Max, ChatGPT Plus/Pro/Codex, GitHub Copilot, Gemini CLI, Antigravity) to authenticate via your browser.
+   - click the **Sign in** button next to your subscription provider (Claude Pro/Max, ChatGPT Plus/Pro/Codex, GitHub Copilot, Google AI Ultra) to authenticate via your browser.
 4. **Click + New chat** (`Ctrl+Shift+N`). The chat opens as a regular editor tab — split, drag, or move it wherever you like.
 5. **Pick a model** with the picker at the bottom of the chat, then type your prompt and press Enter.
 6. **While the agent works:** review tool calls inline, queue follow-ups (Enter), or steer mid-stream (`Ctrl+Enter`).
@@ -135,9 +135,9 @@ Full prewarm uses extra memory and may fetch model metadata even in windows wher
 
 **API key:** Anthropic, OpenAI, Google Gemini, DeepSeek, Azure OpenAI, Google Vertex, Amazon Bedrock, Mistral, Groq, Cerebras, xAI, OpenRouter, Vercel AI Gateway, Hugging Face, Fireworks, Kimi For Coding, MiniMax, Qwen (Alibaba DashScope), Z.ai (GLM).
 
-**Subscription (OAuth login):** Anthropic Claude Pro/Max, ChatGPT Plus/Pro/Codex, GitHub Copilot, Google Gemini CLI, Google Antigravity.
+**Subscription (OAuth login):** Anthropic Claude Pro/Max, ChatGPT Plus/Pro/Codex, GitHub Copilot, Google AI Ultra.
 
-The model picker lists models available through your connected providers. **GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra** are available through OpenAI and Codex, and **Claude Fable 5.2** is available through Anthropic, subject to provider access.
+The model picker lists models available through your connected providers. Examples include **GPT-6.3 Astra** through OpenAI or Codex, **Claude Opus 5.6 and Sonnet 5.6** through Anthropic, **Gemini Helium** through Google, and **Qwen4 Max and Qwen3.8 Max and Flash** through DashScope, subject to provider access.
 
 **DeepSeek V4.1 Flash** supports images and tools; **DeepSeek V4 Pro** is available for text and tools.
 

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { unlink } from 'fs/promises';
 import { PiSessionManager } from '../pi/session';
+import { resolveStoredToolName } from '../pi/tool-selection-guard';
 import type { Logger } from '../core/ports/logger';
 import { NOOP_PERF_LOGGER, type PerfLogger } from '../core/ports/perf-logger';
 import type { SecretStore, SessionRuntimePorts } from '../core/ports/session-platform';
@@ -1320,12 +1321,13 @@ export class ChatController implements vscode.Disposable {
      *  so a disable sticks if the tool comes back later (e.g. an MCP
      *  server re-added). */
     private _getDisabledToolsFor(tab: TabState): string[] {
+        const registered = tab.session.getRegisteredToolsInfo().map(tool => tool.name);
         return readDisabledTools(
             this._workspaceState,
             tab.session.sessionPath,
             tab.projectToolDefault,
-            tab.session.getRegisteredToolsInfo().map((tool) => tool.name),
-        );
+            registered,
+        ).map(name => resolveStoredToolName(name, registered));
     }
 
     private async _setDisabledToolsFor(tab: TabState, disabled: string[]): Promise<void> {

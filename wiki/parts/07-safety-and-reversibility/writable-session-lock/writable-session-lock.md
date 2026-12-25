@@ -39,7 +39,7 @@ Defaults: `DEFAULT_STALE_AFTER_MS = 5 * 60 * 1000`, `BOOT_TIME_TOLERANCE_MS = 10
 
 Integration in the session manager [Part V § session-lifecycle](../../05-pi-sdk-integration/session-lifecycle/session-lifecycle.md):
 
-- `_createSessionRuntimeInner` calls `_acquireSessionLock(sessionPath)` — the recovery-aware wrapper — **before** the SDK creates or opens the session file.
+- `_createSessionRuntimeInner` calls `_acquireSessionLock(sessionPath)` — the recovery-aware wrapper — **before** the SDK creates or opens the session file. For `initial` and `new` only, it first creates the parent directory of the SDK-provided path recursively. Pi defers directory creation until the first write, but `canonicalizeSessionPath` needs to resolve that parent before it can create the sidecar. Never pre-create the JSONL file or create directories for a missing history path.
 - The handle is stored in `PiSessionRuntimeState.sessionLock`.
 - `_invalidateCurrent()` calls `handle.release()` during teardown.
 - A reclaimed lock is logged to the Pi Code output channel with the conflict description, so a takeover is never silent.

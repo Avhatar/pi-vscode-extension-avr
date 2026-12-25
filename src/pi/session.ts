@@ -1,3 +1,5 @@
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import * as process from 'node:process';
 import type { AgentSession, AgentSessionEvent, CreateAgentSessionOptions, ModelRuntime, ResourceLoader } from '@earendil-works/pi-coding-agent';
 import { redoBranchToLeaf, rollbackBranchToUserMessage } from './session-history';
@@ -430,6 +432,9 @@ export class PiSessionManager {
                 if (!createdSessionPath) {
                     throw new Error('Writable Pi session did not provide a session file path.');
                 }
+                // Pi defers directory creation until the first write, but the sidecar
+                // lock needs an existing parent. Leave the JSONL file to the SDK.
+                await mkdir(dirname(createdSessionPath), { recursive: true });
                 sessionLock = await this._perf.time(
                     'session.createRuntime.sessionLock.acquire',
                     () => this._acquireSessionLock(createdSessionPath),
@@ -444,7 +449,8 @@ export class PiSessionManager {
                 );
                 sessionManager = this._perf.timeSync(
                     'session.createRuntime.sessionManager.open',
-                    () => SM.open(sessionPath!, undefined),
+                    // Since Pi 1.8 an omitted directory would move forks to the cwd's default store.
+                    () => SM.open(sessionPath!, dirname(sessionPath!)),
                 );
                 concreteSessionPath = sessionPath!;
             }
@@ -1975,7 +1981,7 @@ export class PiSessionManager {
             }
         }
         resetModelRuntimeState();
-        disposeModelRuntime();
+        await disposeModelRuntime();
         if (firstError !== undefined) throw firstError;
     }
 }

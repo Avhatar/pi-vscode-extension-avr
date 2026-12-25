@@ -59,7 +59,7 @@ OAuth is distinct from manual keys. The settings host derives OAuth-capable prov
 
 ## See also
 
-- **Rule — never store API keys in configuration.** New manual-key providers go into SecretStorage under the standard prefix and into `KNOWN_PROVIDERS`; add a matching `API_KEY_PROVIDERS` entry when they also need settings UI.
+- **Rule — never store API keys in configuration.** New manual-key providers go into SecretStorage under the standard prefix. The settings list `API_KEY_PROVIDERS` feeds `KNOWN_PROVIDERS` automatically; legacy aliases are synchronized separately from the dropdown.
 - **Rule — update the full setting circuit.** Manifest declaration → shared protocol → settings host → webview.
 - **Pitfall — the key prefix appears in three places.** `auth.ts`, the settings-panel key handler, and the `extension.ts` secret-change filter. Grep the literal before changing it.
 - **Pattern — `apiProvider` is cosmetic.** Model selection decides runtime provider and credential resolution.

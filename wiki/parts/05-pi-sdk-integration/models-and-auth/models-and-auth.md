@@ -10,15 +10,15 @@ Pi Code creates the runtime with model-catalog networking disabled. This keeps S
 
 [src/pi/auth.ts](../../../../src/pi/auth.ts) owns runtime and credential state:
 
-- `KNOWN_PROVIDERS` lists provider ids whose manual keys are synchronized from `pi-code.apiKey.<id>` secrets.
-- `getModelRuntime(secrets?)` dynamically imports the externalized SDK, coalesces initialization, prepares the Astra catalog fallback, caches the runtime, and optionally queues SecretStorage synchronization.
+- `KNOWN_PROVIDERS` derives manual-key IDs from `API_KEY_PROVIDERS` and includes legacy aliases for previously stored `pi-code.apiKey.<id>` secrets.
+- `getModelRuntime(secrets?)` dynamically imports the externalized SDK, coalesces initialization, awaits the SDK's initial offline refresh, caches the runtime, and optionally queues SecretStorage synchronization.
 - `reloadCredentials()` serially re-reads all known keys. Changed values call `setRuntimeApiKey()`; removed values call `removeRuntimeApiKey()`. Neither takes a network flag: the SDK synchronizes only the affected provider and hardcodes `allowNetwork: false`.
 - The pass reads every `KNOWN_PROVIDERS` secret up front with `Promise.all`, then applies them sequentially. Each read is an IPC round-trip to the host credential store, so reading them one at a time made the chain the dominant cost of session bring-up; applying stays sequential so one provider cannot disturb another.
 - Each provider in that pass is isolated by a `try`/`catch` that logs and continues, because the credential operations reject (`CredentialSynchronizationError`) on composition, catalog, and availability errors that earlier SDK releases only collected into a result map. A single unusable key would otherwise abort the loop, strand every provider behind it in `KNOWN_PROVIDERS`, and fail session bring-up. `appliedRuntimeKeys` records a provider only after success, so the next synchronization retries the failed one.
 - Both calls carry an `AbortSignal.timeout(CREDENTIAL_SYNC_TIMEOUT_MS)`. The SDK substitutes a never-firing `new AbortController().signal` when the caller passes none, and the availability half of the credential sync (`checkAuth`, `getAvailable`) is not covered by the `allowNetwork: false` the SDK applies to the catalog refresh — so an unbounded call can stall indefinitely on the network. A timeout surfaces as an ordinary rejection and is handled by the same per-provider `catch`.
 - `getProviderAccessToken(providerId)` resolves the current credential through `ModelRuntime.getAuth()`. This allows SDK-managed OAuth refresh and is used by account-scoped Codex and DeepSeek consumers.
 - `notifyAuthChanged(providerId?)` fires `onAuthChanged`; subscribers then refresh their own projections.
-- `disposeModelRuntime()` clears the process cache for global shutdown and tests.
+- `disposeModelRuntime()` waits for initialization and secret synchronization, clears the process cache and awaits the SDK's `ModelRuntime.dispose()` to finish pending credential writes. Only global shutdown and tests retire this shared runtime, never an individual tab.
 
 [src/pi/models.ts](../../../../src/pi/models.ts) projects model state:
 
@@ -36,11 +36,11 @@ Several models publish two windows — a conservative one and a larger ceiling r
 
 [src/pi/providers/qwen.ts](../../../../src/pi/providers/qwen.ts) registers DashScope's international and China endpoints directly on the runtime. Their models use Qwen-specific flags such as `supportsDeveloperRole: false`, `supportsStore: false`, `supportsLongCacheRetention: false`, and `thinkingFormat: 'qwen'`.
 
-Pi Code pins all four direct Pi SDK dependencies to 1.7.0. Its bundled catalog supplies GPT-6.2 Astra/Sol and GPT-6.1 Terra on OpenAI and Codex, and Claude Fable 5.2 on Anthropic; no local model-ID allowlist or provider shim is needed. Models appear only in the runtime's authenticated available snapshot, so a missing credential or account entitlement is distinct from a missing catalog entry. GPT-6.2 and Fable 5.2 cannot disable thinking; the SDK maps their supported levels and the picker projects those capabilities rather than forcing `off`.
+Pi Code pins all four direct Pi SDK dependencies to 1.11.0. Its bundled catalog supplies GPT-6.3 Astra on OpenAI and Codex, Claude Opus and Sonnet 5.6 on Anthropic, and Gemini Helium on Google and Google AI Ultra. No Astra decorator is needed. The picker projects the authenticated available snapshot and each model's thinking map. For example, neither Astra provider accepts `off`, but Codex maps `minimal` to `low` while the direct API rejects it.
 
-[src/pi/providers/astra.ts](../../../../src/pi/providers/astra.ts) temporarily appends the physical `gpt-6.3-astra` entry to the native OpenAI and Codex providers at runtime creation. It clones the GPT-6.2 Astra transport metadata, then sets the published rates, image support, 128K output limit, and thinking levels (Low through Max). The decorator delegates auth, transport, and catalog refresh to the SDK; a built-in or restored upstream Astra entry takes precedence. Pi Code only decorates base providers whose object identity survives the first SDK refresh. In Pi 1.7, `models.json` overrides are recomposed as different objects, so the guard never freezes a proxy or credential configuration into the native base. Existing extension registrations also take precedence. During runtime startup only, Pi Code coalesces the registrations' offline refreshes and awaits the result before exposing the auth and catalog snapshots. Remove the fallback when the bundled SDK supplies the model.
+Direct DashScope is separate from the SDK's Qwen Token Plan. `dashScopeModels()` uses [regional rates](https://www.alibabacloud.com/help/en/model-studio/model-pricing) for Singapore International and Beijing, with decimal token thresholds. Qwen4 Max and Qwen3.8 Max/Flash accept images and use a 1M context. The shared output cap is 131,072 so it stays valid without thinking. The picker offers `off`, `low`, `high`, `xhigh` for Qwen4 Max; Qwen3.8 substitutes `medium` for `high`. Cost estimates use undiscounted input when cache discounts are unavailable and the non-thinking output rate for `qwen-plus`.
 
-The Pi SDK catalog carries `deepseek-flash` (DeepSeek V4.1 Flash) itself as of SDK 1.3.0 and later, with image input, the 1M-token context window, the 384K output ceiling, and the `compat` quirks Pi Code used to clone — `supportsDeveloperRole: false`, `requiresReasoningContentOnAssistantMessages: true`, and the `deepseek` thinking format. That inherited thinking-level map supports `off`, `low`, `high`, and `max`, but not `minimal`, `medium`, or `xhigh`. Pi Code projects this concrete set to the chat picker instead of letting an unsupported `xhigh` request be clamped upward to `max`. Pi Code carried a catalog shim at `src/pi/providers/deepseek.ts` from the 2026-09-10 V4.1 release until SDK 1.3.0 shipped the entry; the shim was written to retire itself once `runtime.getModel()` resolved `deepseek-flash`, and it was deleted with the upgrade. Its price corrections went with it: the 1.3.0 catalog dropped the retired `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` ids altogether and reprices `deepseek-v4-pro`, so there is nothing left to correct.
+The Pi SDK catalog carries `deepseek-flash` (DeepSeek V4.1 Flash) itself as of SDK 1.3.0 and later, with image input, the 1M-token context window, the 384K output ceiling, `requiresReasoningContentOnAssistantMessages: true` and the `deepseek` thinking format. In 1.11 Flash, but not V4 Pro, advertises `supportsMidConvoSystemMessages`. That inherited thinking-level map supports `off`, `low`, `high`, and `max`, but not `minimal`, `medium`, or `xhigh`. Pi Code projects this concrete set to the chat picker instead of letting an unsupported `xhigh` request be clamped upward to `max`. Pi Code carried a catalog shim at `src/pi/providers/deepseek.ts` from the 2026-09-10 V4.1 release until SDK 1.3.0 shipped the entry; the shim was written to retire itself once `runtime.getModel()` resolved `deepseek-flash`, and it was deleted with the upgrade. Its price corrections went with it: the 1.3.0 catalog dropped the retired `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` ids altogether and reprices `deepseek-v4-pro`, so there is nothing left to correct.
 
 [src/providers/settings-panel.ts](../../../../src/providers/settings-panel.ts) projects OAuth-capable providers from `runtime.getProviders()`, checks sign-in state with `runtime.checkAuth()`, and invokes `runtime.login(providerId, 'oauth', interaction)` or `runtime.logout(providerId)`. [`OAuthLoginFlow`](../../../../src/pi/oauth-login-flow.ts) implements the SDK `AuthInteraction` contract with prompt, selection, browser, device-code, notification, and cancellation UI states.
 
@@ -58,7 +58,6 @@ The Pi SDK catalog carries `deepseek-flash` (DeepSeek V4.1 Flash) itself as of S
 
 **Methods — models:**
 - `prepareModelRuntime()`, `syncCustomProviders()`, `refreshModelRuntime()`, `getAvailableModels()`, `findModel()`, `resetModelRuntimeState()`
-- `registerAstraCatalogFallback()` — temporary native-provider decorator for GPT-6.3 Astra
 
 **Methods — metadata:**
 - `refreshModelMetadata()`, `applyDocumentedApiMetadata()`, `applyCodexCatalogMetadata()`, `applyCodexLongContextExemptions()`, `parseCodexModelCatalog()`
@@ -77,13 +76,12 @@ The Pi SDK catalog carries `deepseek-flash` (DeepSeek V4.1 Flash) itself as of S
 **Markers:**
 - SecretStorage prefix: `pi-code.apiKey.`
 - Codex catalog freshness: 24 hours per account, with stale-while-revalidate behavior; a different `CODEX_MODELS_CLIENT_VERSION` counts as unusable
-- `DOCUMENTED_API_OVERRIDES`, `PRICE_CORRECTIONS`
+- `DOCUMENTED_API_OVERRIDES`
 - `higherRateAboveTokens` — `ContextUsageInfo` field carrying the model's pricier-tier threshold
 - `contextWindowRegistry` — per-`provider/id` conservative window and ceiling, the only surviving record of the window not currently applied
 - `ContextWindowMode` (`standard` | `max`), `ContextWindowTiers`, `ContextWindowChoice`
 - `contextWindowChoice` — `ContextUsageInfo` field carrying the two selectable windows
 - Global preference key: `pi-code.contextWindowMode`
-- `DEEPSEEK_FLASH_MODEL_ID`, `DEEPSEEK_FLASH_MODEL_NAME`, `ROUTED_MODEL_IDS`
 
 ## Lifecycle edges
 
@@ -99,7 +97,7 @@ The Pi SDK catalog carries `deepseek-flash` (DeepSeek V4.1 Flash) itself as of S
 ## See also
 
 - **Rule — one prefix, three places.** `pi-code.apiKey.` appears in `auth.ts`, the settings-panel key handler, and the activation secret-change filter. Grep the literal when changing it.
-- **Rule — add manual-key providers to both surfaces when needed.** `KNOWN_PROVIDERS` gives a provider hot reload; `API_KEY_PROVIDERS` in `src/shared/providers.ts` gives it a settings dropdown entry.
+- **Rule — add manual-key providers to `API_KEY_PROVIDERS` in `src/shared/providers.ts`.** The dropdown and `KNOWN_PROVIDERS` secret synchronization both use this list. OAuth entries come from SDK provider metadata.
 - **Pattern — custom providers are runtime-scoped.** Never track registration in one process-global provider set; recreated runtimes must register independently.
 - **Pitfall — opening the picker does not update the bundled catalog.** Pi Code projects the existing authenticated snapshot and refreshes catalog state offline. A newer saved pi.dev overlay may add entries, but the account-scoped Codex metadata fetch only corrects matching models already in that catalog; it never discovers missing model IDs.
 - **Pattern — consumers receive the runtime.** Do not create private `ModelRuntime` instances in tabs or subagents; otherwise credential changes and provider projection diverge.

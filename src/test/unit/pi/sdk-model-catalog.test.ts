@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models';
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek';
+import { googleProvider } from '@earendil-works/pi-ai/providers/google';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 
@@ -13,6 +14,7 @@ const OPENAI_PROVIDERS = [
 ] as const;
 
 const GPT_MODELS = [
+    { id: 'gpt-6.3-astra', requiresThinking: true, codexContextWindow: 272_000 },
     { id: 'gpt-6.2-astra', requiresThinking: true, codexContextWindow: 272_000 },
     { id: 'gpt-6.2-sol', requiresThinking: true, codexContextWindow: 500_000 },
     { id: 'gpt-6.1-terra', requiresThinking: false },
@@ -56,14 +58,14 @@ describe.each(OPENAI_PROVIDERS)('$providerId builtin SDK catalog', ({ providerId
 });
 
 describe('Anthropic builtin SDK catalog', () => {
-    it('ships Claude Fable 5.2 with images and mandatory thinking', () => {
+    it.each(['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6'])('ships %s with images and mandatory thinking', (id) => {
         const provider = anthropicProvider();
-        const model = provider.getModels().find((entry) => entry.id === 'claude-fable-5-2');
-        expect(model, 'Missing builtin SDK model anthropic/claude-fable-5-2').toBeDefined();
+        const model = provider.getModels().find((entry) => entry.id === id);
+        expect(model, `Missing builtin SDK model anthropic/${id}`).toBeDefined();
         expect(provider.id).toBe('anthropic');
         expect(model).toMatchObject({
             provider: 'anthropic',
-            id: 'claude-fable-5-2',
+            id,
             reasoning: true,
             input: ['text', 'image'],
             maxTokens: 128_000,
@@ -74,6 +76,12 @@ describe('Anthropic builtin SDK catalog', () => {
             expect.arrayContaining(['low', 'medium', 'high', 'xhigh', 'max']),
         );
     });
+});
+
+it('ships Gemini Helium with image input and extra-high thinking', () => {
+    const model = googleProvider().getModels().find(entry => entry.id === 'gemini-helium');
+    expect(model).toMatchObject({ provider: 'google', input: ['text', 'image'], contextWindow: 1_048_576 });
+    expect(getSupportedThinkingLevels(model!)).toContain('xhigh');
 });
 
 describe('DeepSeek builtin SDK catalog compatibility', () => {

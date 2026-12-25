@@ -1,4 +1,8 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getSessionLockPath, NodeSessionLock } from '../../../adapters/node/session-lock';
 import type { AgentSessionEvent, AgentSessionEventListener } from '@earendil-works/pi-coding-agent';
 import { PiSessionManager } from '../../../pi/session';
 import {
@@ -56,13 +60,15 @@ vi.mock('../../../pi/tools/preflight-edit', () => ({
     installEditToolPreflight: preflightMocks.install,
 }));
 
+const replacementPath = join(tmpdir(), 'new.jsonl');
+
 describe('PiSessionManager session replacement', () => {
     let activeManager: PiSessionManager | undefined;
 
     beforeEach(() => {
         vi.clearAllMocks();
         setTestWorkspaceRoot(process.cwd());
-        sdkMocks.createSessionManager.mockReturnValue({ getSessionFile: () => 'X:/sessions/new.jsonl' });
+        sdkMocks.createSessionManager.mockReturnValue({ getSessionFile: () => replacementPath });
         sdkMocks.openSessionManager.mockReturnValue({ getSessionFile: () => 'X:/sessions/existing.jsonl' });
     });
 
@@ -70,6 +76,34 @@ describe('PiSessionManager session replacement', () => {
         await activeManager?.dispose();
         activeManager = undefined;
         resetTestWorkspace();
+    });
+
+    it('locks a fresh session before its first write even when the SDK has not created the directory', async ({ onTestFinished }) => {
+        const { SessionManager } = await vi.importActual<typeof import('@earendil-works/pi-coding-agent')>('@earendil-works/pi-coding-agent');
+        const root = await mkdtemp(join(tmpdir(), 'pi-first-chat-'));
+        onTestFinished(() => rm(root, { recursive: true, force: true }));
+        const locks = new NodeSessionLock({ applicationId: 'first-chat-test' });
+        const manager = activeManager = new PiSessionManager(
+            { appendLine: vi.fn() }, undefined, undefined, undefined, undefined, undefined,
+            { ...DEFAULT_SESSION_RUNTIME_PORTS, sessionLocks: locks },
+        );
+        (manager as any)._buildResourceLoader = vi.fn(async () => ({}));
+        sdkMocks.createAgentSession.mockImplementation(async () => ({ session: createFakeAgentSession('fresh', []).session }));
+
+        for (const kind of ['initial', 'new']) {
+            const directory = join(root, 'sessions', kind);
+            sdkMocks.createSessionManager.mockImplementationOnce((cwd: string) => SessionManager.create(cwd, directory));
+            if (kind === 'initial') await manager.initialize();
+            else await manager.newSession();
+
+            const file = manager.sessionPath!;
+            expect(await readdir(directory)).toEqual([basename(getSessionLockPath(file))]);
+            await expect(locks.acquire(file)).rejects.toBeInstanceOf(SessionLockConflictError);
+        }
+        await manager.dispose();
+        activeManager = undefined;
+        expect(await readdir(join(root, 'sessions', 'initial'))).toEqual([]);
+        expect(await readdir(join(root, 'sessions', 'new'))).toEqual([]);
     });
 
     it('newSession rebinds extensions and events while preserving router subscribers', async () => {
@@ -93,7 +127,8 @@ describe('PiSessionManager session replacement', () => {
 
         await harness.manager.loadSession(sessionPath);
 
-        expect(sdkMocks.openSessionManager).toHaveBeenCalledWith(sessionPath, undefined);
+        // Keep subsequent forks beside the original, even outside the default session directory.
+        expect(sdkMocks.openSessionManager).toHaveBeenCalledWith(sessionPath, 'X:/sessions');
         expect(sdkMocks.createSessionManager).not.toHaveBeenCalled();
         const creationOptions = sdkMocks.createAgentSession.mock.calls[0][0];
         expect(creationOptions.cwd).toBe(process.cwd());
@@ -116,7 +151,7 @@ describe('PiSessionManager session replacement', () => {
         await harness.manager.loadSession(sessionPath);
 
         expect(harness.recoverStaleLock).toHaveBeenCalledWith(sessionPath, 'crashed-owner');
-        expect(sdkMocks.openSessionManager).toHaveBeenCalledWith(sessionPath, undefined);
+        expect(sdkMocks.openSessionManager).toHaveBeenCalledWith(sessionPath, 'X:/sessions');
         expect(harness.manager.isReady).toBe(true);
         expectLifecycleOrder(harness.order, [
             'replacement:lock-conflict',
@@ -381,7 +416,7 @@ async function createReplacementHarness(): Promise<ReplacementHarness> {
     });
     sdkMocks.createSessionManager.mockImplementation(() => {
         order.push('manager:create');
-        return { getSessionFile: () => 'X:/sessions/new.jsonl' };
+        return { getSessionFile: () => replacementPath };
     });
     sdkMocks.openSessionManager.mockImplementation(() => {
         order.push('manager:open');
@@ -433,7 +468,7 @@ function expectReplacementLifecycle(harness: ReplacementHarness, appliesDefaults
     if (appliesDefaults) expect(applyDefaultSettings).toHaveBeenCalledOnce();
     else expect(applyDefaultSettings).not.toHaveBeenCalled();
     expect(acquireSessionLock).toHaveBeenCalledWith(
-        appliesDefaults ? 'X:/sessions/new.jsonl' : 'X:/sessions/existing.jsonl',
+        appliesDefaults ? replacementPath : 'X:/sessions/existing.jsonl',
     );
     expect(releaseReplacementLock).not.toHaveBeenCalled();
 

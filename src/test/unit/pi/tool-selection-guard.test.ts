@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createToolSelectionGuard } from '../../../pi/tool-selection-guard';
+import { createToolSelectionGuard, resolveStoredToolName } from '../../../pi/tool-selection-guard';
 
 function createHarness(registered: string[], active: string[]) {
     let activeTools = [...active];
@@ -63,6 +63,20 @@ describe('tool selection guard', () => {
         });
 
         expect(result?.block).toBe(true);
+    });
+
+    it('preserves a disabled long tool across MCP 7 shortening and full-name gateway calls', () => {
+        const full = 'docs_' + 'long'.repeat(16);
+        // pi-mcp-adapter/types formatToolName(full, '', 'none') in 7.0.1.
+        const short = 'docs_longlonglonglonglonglonglonglonglonglonglonglonglo_927b61ab';
+        const registered = ['mcp', short];
+        const harness = createHarness(registered, ['mcp']);
+        expect(harness.call({ toolName: 'mcp', input: { tool: full } })?.block).toBe(true);
+        expect(resolveStoredToolName(full, registered)).toBe(short);
+        expect(resolveStoredToolName(full, [full, short])).toBe(full);
+        expect(resolveStoredToolName(full, [])).toBe(full);
+        harness.setActiveTools(registered);
+        expect(harness.call({ toolName: 'mcp', input: { tool: full } })).toBeUndefined();
     });
 
     it('allows an MCP target while its direct tool is active', () => {
