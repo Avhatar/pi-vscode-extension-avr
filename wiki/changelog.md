@@ -30,6 +30,12 @@ Format for each entry:
 - **Wiki:** Update `session-lifecycle` and `writable-session-lock` with the directory prerequisite for path canonicalization.
 - **Escalations:** none.
 
+## 2026-12-23 — Trim optional VSIX payloads
+
+- **Code:** Exclude the recheck JAR and browser build, SDK documentation screenshots and Domino Yarn plugins from packaging. Check the packaged recheck Node entry and worker files alongside the public/private boundary.
+- **Wiki:** Update `packaging-and-release` with the size estimate, automatic fallback and explicit Java configuration.
+- **Escalations:** none.
+
 ## 2026-12-23 — Pi 1.11, regional DashScope catalogs and bundled tools
 
 - **Code:** Use native Astra, Claude 5.6 and Gemini Helium; synchronize manual provider IDs, refresh Qwen, drain SDK credentials on shutdown and preserve fork locations. Upgrade web access and MCP, matching disabled long direct tool names across the adapter migration.

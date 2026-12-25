@@ -40,6 +40,14 @@ node_modules/pi-web-access/skills/**
 node_modules/pi-mcp-adapter/banner.png
 node_modules/pi-mcp-adapter/cli.js
 node_modules/@mixmark-io/domino/test/**
+node_modules/@mixmark-io/domino/.yarn/plugins/**
+node_modules/@earendil-works/pi-coding-agent/docs/images/*.png
+
+# MCP regex search uses recheck's Node entry. In auto mode it prefers the
+# platform binary, then tries Java if the JAR exists, then uses a JS worker.
+# Keep the native binary, lib/main.js, lib/synckit-worker.js and all manifests.
+node_modules/**/recheck-jar/recheck.jar
+node_modules/**/recheck/lib/browser.js
 
 # Cross-platform esbuild binaries, ~250 MB uncompressed. Pi 0.85 added
 # `@earendil-works/chord`, which depends on `esbuild`; because Pi's shrinkwrap

@@ -42,7 +42,7 @@ Boundary verification [scripts/verify-vsix-boundary.js:1](../../../../scripts/ve
 - Runs `npx @vscode/vsce ls` (handles Windows `.cmd` wrapper [verify-vsix-boundary.js:9](../../../../scripts/verify-vsix-boundary.js#L9)).
 - Enumerates every file that would be packaged.
 - Checks against forbidden prefixes: `['standalone/']` [verify-vsix-boundary.js:13](../../../../scripts/verify-vsix-boundary.js#L13).
-- Fails with exit 1 + file list on violation; success message: `"VSIX boundary verified: standalone/** is excluded."` [verify-vsix-boundary.js:25](../../../../scripts/verify-vsix-boundary.js#L25).
+- Rejects `recheck-jar/recheck.jar` and `recheck/lib/browser.js` even in nested dependencies, and requires the Node entry point, `lib/main.js` and `lib/synckit-worker.js`. A violation lists the unexpected or missing files and exits with status 1.
 
 `CHANGELOG.md` format [CHANGELOG.md:1](../../../../CHANGELOG.md#L1):
 
@@ -81,7 +81,9 @@ Deploy chain (all `deploy:*` scripts):
 5. `npm install` — restore devDeps and rerun the deterministic runtime repair through `postinstall`.
 6. `code --install-extension pi-code-<version>.vsix --force` — local install for smoke test.
 
-Pruning guarantees that only production dependencies remain; it does not make the package small by itself. After source-map and bundled-package baggage exclusions, the current SDK, provider integrations, web tooling, and native helpers produce a compressed VSIX of roughly 90 MB; dependency upgrades can change that size.
+Pruning does not remove optional runtime payloads or development assets shipped inside production packages. `.vscodeignore` excludes the Pi documentation PNGs, Domino's Yarn plugins and two unused-by-default recheck payloads (the Java archive and browser build). Against the Windows x64 0.76.0 test archive this saves an estimated 23.44 MiB of 71.45 MiB; dependency upgrades and platforms affect the result.
+
+MCP regex search calls `recheck.checkSync`. In automatic mode recheck tries a native helper, then an available JAR, then a JavaScript worker. Preserve native helpers, the Node worker and package manifests. Without the bundled JAR, a host with no matching native helper uses JavaScript by default. An explicit `RECHECK_BACKEND=java` requires a separate `RECHECK_JAR` path. Recheck both the native and worker paths when updating the adapter.
 
 A dependency upgrade can also drag in per-platform binaries that no single user can use. Pi 0.85 added `@earendil-works/chord`, which depends on `esbuild`; because Pi's shrinkwrap enumerated all 26 of esbuild's optional platform packages, npm installed every one and the VSIX went from 87 MB to 204 MB. `node_modules/**/@esbuild/**` is excluded, which was safe because `chord` is reachable only from Pi's own `dist/bundle/` CLI chunks and the extension host imports the package root instead. Verified by loading the SDK out of the installed extension directory with the binaries absent, not by reasoning alone. Pi SDK 1.2 dropped `chord`, so `esbuild` left the production graph entirely and `npm prune --omit=dev` now removes the tree on its own; the exclusion is kept because it re-arms by itself if a future production dependency pulls esbuild back in.
 
@@ -114,7 +116,7 @@ After publishing, verify the intended version on the Marketplace page or Gallery
 - `bump-version.js` steps: read → validate `[Unreleased]` → compute → stamp → roll `RELEASES.md` → sync-lock (optional)
 - `release-notes-core.js`: `parseEntries` → `retitleTopEntry` / `insertTopEntry` → `updateForBump` (chooses between them) → `verifyReleaseNotes` (build gate) → `verifyReadyToPublish` (handout gate)
 - `mark-released.js`: parse version → refuse a non-newest or unwritten entry → write `lastPublishedVersion`; idempotent when the version is already recorded
-- `verify-vsix-boundary.js`: `vsce ls` → check prefixes → exit code
+- `verify-vsix-boundary.js`: `vsce ls` → check private paths and recheck payload → exit code
 - `ensure-safe-brace-expansion.js`: resolve Pi's `minimatch` dependency → remove vulnerable nested copy in repair mode → require safe root fallback → accept only valid, stable SemVer at or above 5.0.12 (build metadata is allowed; prereleases are rejected)
 
 **Attributes / markers:**

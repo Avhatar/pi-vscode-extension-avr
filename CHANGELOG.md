@@ -15,6 +15,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - Pi Code now uses VS Code Workspace Trust for project MCP servers. Enabled servers, including new or changed commands, can start without individual approval in trusted workspaces. Restricted workspaces and explicitly disabled servers stay blocked.
+- The extension download is about 23 MiB smaller. MCP regex search keeps its native and JavaScript engines. If you explicitly set `RECHECK_BACKEND=java`, switch to `auto` or point `RECHECK_JAR` to your own JAR.
 - Pi 1.11 now supplies GPT-6.3 Astra directly for OpenAI and Codex. The refreshed catalog drops some older IDs, including GPT-5 and Claude Sonnet 4.5; choose a current model if a saved selection is no longer available.
 - DashScope now uses regional price estimates, updated context limits and model-specific thinking options. Retired and unlisted IDs no longer appear in the direct Qwen catalog.
 - Web search 0.49 replaces 14 built-in search providers with custom configuration where available. See the [migration recipes](https://github.com/nicobailon/pi-web-access/blob/v0.49.0/docs/custom-providers.md).

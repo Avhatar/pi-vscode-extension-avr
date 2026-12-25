@@ -11,9 +11,9 @@ const output = process.platform === 'win32'
     : execFileSync('npx', ['@vscode/vsce', 'ls'], executionOptions);
 
 const forbiddenPrefixes = ['standalone/'];
-const packagedFiles = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+const packagedFiles = output.split(/\r?\n/).map((line) => line.trim().replaceAll('\\', '/')).filter(Boolean);
 const violations = packagedFiles.filter((file) =>
-    forbiddenPrefixes.some((prefix) => file.replaceAll('\\', '/').startsWith(prefix))
+    forbiddenPrefixes.some((prefix) => file.startsWith(prefix))
 );
 
 if (violations.length > 0) {
@@ -22,4 +22,16 @@ if (violations.length > 0) {
     process.exit(1);
 }
 
-console.log('VSIX boundary verified: standalone/** is excluded.');
+// MCP regex search needs the Node worker when no matching native binary is available.
+const unwanted = packagedFiles.filter(file =>
+    file.endsWith('node_modules/recheck-jar/recheck.jar') || file.endsWith('node_modules/recheck/lib/browser.js')
+);
+const required = ['index.js', 'lib/main.js', 'lib/synckit-worker.js'];
+const missing = required.filter(name => !packagedFiles.some(file => file.endsWith(`node_modules/recheck/${name}`)));
+if (unwanted.length || missing.length) {
+    for (const file of unwanted) console.error(`Unexpected recheck payload: ${file}`);
+    for (const name of missing) console.error(`Missing recheck runtime file: ${name}`);
+    process.exit(1);
+}
+
+console.log('VSIX boundary verified: standalone/** is excluded and the recheck Node runtime is intact.');
