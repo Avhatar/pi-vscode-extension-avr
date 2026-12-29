@@ -104,6 +104,7 @@ export async function activate(context: vscode.ExtensionContext) {
         const sessionPorts = createVsCodeSessionRuntimePorts(
             { bundledPiPackagePaths: bundledPackagePaths },
             getCodexUsageStore(),
+            context.globalState,
         );
         const rawStorage = new NodeRawStorage(context.globalStorageUri.fsPath);
         const rawRecorderRegistry = new RawRecorderRegistry();

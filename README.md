@@ -308,7 +308,7 @@ Settings can be configured through the dedicated settings page (gear icon in the
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `pi-code.apiProvider` | `string` | `""` | Provider whose API key the Settings page is currently managing. The runtime provider is chosen by the selected model — this only picks which provider's key slot the Settings form edits. |
-| `pi-code.defaultModel` | `string` | `""` | Default model ID for new sessions (e.g. `claude-sonnet-4-20250514`) |
+| `pi-code.defaultModel` | `string` | `""` | Model ID for new chats. When empty, Pi Code reuses the last model and provider you selected. If unavailable, Pi chooses automatically. Reopened chats keep their own model. |
 | `pi-code.thinkingLevel` | `string` | `off` | Default thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) |
 | `pi-code.allowedTools` | `string[]` | `[]` | Restrict which tools the agent can use. Empty = allow all. |
 | `pi-code.fileMentions.enabled` | `boolean` | `true` | Enable `@` file mentions in chat input for files in the opened workspace |

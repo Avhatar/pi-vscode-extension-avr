@@ -23,6 +23,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Type any positive whole number for either Persistent Mode limit. Enter 0 or any number below 1 to remove that limit. A yellow field and an “∞ Limit removed” hint show which limits are off.
 
 ### Fixed
+- New chats remember the last model and provider you selected in Pi Code unless you set a Default Model. Reopening an older chat keeps its own model without changing your preference.
 - Opening the first chat in a new workspace no longer fails with `ENOENT` when its session directory does not yet exist.
 
 ## [0.76.0] - 2026-12-17

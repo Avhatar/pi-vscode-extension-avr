@@ -26,6 +26,7 @@ Six ports cover the whole surface.
 - `workspace: SessionWorkspacePort` — `getRoot()`, `isTrusted()`, `findFiles(root, include, exclude, maxResults)`.
 - `settings: SessionSettingsPort` — `get<Key>(key, fallback)` typed against `SessionSettingValues`.
 - `dialogs: SessionDialogPort` — `showWarning(message)`, `selectModel(models, placeHolder)`.
+- `lastModel` — optional host storage for the last explicit `ModelSelection` (provider and model ID) to reuse in fresh chats.
 - `resources: SessionResourcePaths` — `bundledPiPackagePaths: string[]`.
 - `extensions?: SessionExtensionPort` — `createLspExtension(enabled)`, `syncClaudeCodeMcpImport?(enabled)`, and `useWorkspaceTrustForMcp?` to opt a host into session-scoped project server admission based on workspace trust.
 - `codexUsage: SessionCodexUsagePort` — `updateFromHeaders(headers)`.

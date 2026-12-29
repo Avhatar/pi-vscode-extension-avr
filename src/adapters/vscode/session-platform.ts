@@ -106,11 +106,17 @@ export class VsCodeSessionDialogs implements SessionDialogPort {
 export function createVsCodeSessionRuntimePorts(
     resources?: SessionResourcePaths,
     codexUsage: SessionCodexUsagePort = DEFAULT_SESSION_RUNTIME_PORTS.codexUsage,
+    globalState?: Pick<vscode.Memento, 'get' | 'update'>,
 ): SessionRuntimePorts {
+    const lastModelKey = 'pi-code.lastSelectedModel';
     return {
         workspace: new VsCodeWorkspacePort(),
         settings: new VsCodeSessionSettings(),
         dialogs: new VsCodeSessionDialogs(),
+        lastModel: globalState && {
+            get: () => globalState.get<ModelSelection>(lastModelKey),
+            save: selection => globalState.update(lastModelKey, selection),
+        },
         resources: resources ?? { bundledPiPackagePaths: [] },
         extensions: {
             createLspExtension: (enabled) => createLspExtension({ enabled }),

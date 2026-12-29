@@ -86,7 +86,7 @@ function render(data: SettingsData): void {
 
     container.appendChild(buildSection('Default Model & Thinking', [
         buildTextInput('defaultModel', 'Default Model', data.defaultModel,
-            'Model ID to use when starting new sessions (e.g. claude-sonnet-4-20250514). Leave empty for automatic.'),
+            'Model ID for new chats. Leave empty to reuse the last model and provider you selected in Pi Code. If unavailable, Pi chooses automatically.'),
         buildSelect('thinkingLevel', 'Default Thinking Level', data.thinkingLevel, [
             { value: 'off', label: 'Off' },
             { value: 'minimal', label: 'Minimal' },

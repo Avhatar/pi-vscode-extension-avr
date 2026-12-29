@@ -846,25 +846,29 @@ export class PiSessionManager {
     }
 
     private async _applyDefaultSettings(session: AgentSession): Promise<void> {
+        // Resolve after binding: extensions can register providers during startup.
+        const configured = this._ports.settings.get('defaultModel', '').trim();
+        const last = configured ? undefined : this._ports.lastModel?.get();
+        if (this._modelRuntime && (configured || last)) {
+            const model = this._modelRuntime.getAvailableSnapshot().find(candidate => last
+                ? candidate.provider === last.provider && candidate.id === last.modelId
+                : candidate.id === configured);
+            if (model && (model.provider !== session.model?.provider || model.id !== session.model?.id)) {
+                try {
+                    // Do not remember automatic choices or change Pi's global default.
+                    await session.setModel(model);
+                } catch (error) {
+                    this._outputChannel.appendLine(`Failed to set default model: ${error}`);
+                }
+            }
+        }
+        this._applyDefaultThinking(session);
+    }
+
+    private _applyDefaultThinking(session: AgentSession): void {
         const thinkingLevel = this._ports.settings.get('thinkingLevel', 'off');
         if (thinkingLevel && thinkingLevel !== 'off') {
             session.setThinkingLevel(thinkingLevel as any);
-        }
-
-        const defaultModel = this._ports.settings.get('defaultModel', '');
-        if (defaultModel && this._modelRuntime) {
-            const available = getAvailableModels(this._modelRuntime);
-            const match = available.find(m => m.id === defaultModel);
-            if (match) {
-                const model = findModel(this._modelRuntime, match.provider, match.id);
-                if (model) {
-                    try {
-                        await session.setModel(model);
-                    } catch (err: any) {
-                        this._outputChannel.appendLine(`Failed to set default model: ${err.message}`);
-                    }
-                }
-            }
         }
     }
 
@@ -973,6 +977,12 @@ export class PiSessionManager {
         }
         await this._session.setModel(model);
         if (!supportsPersistentGoal(this.getCurrentModel())) this._goals.setArmed(false);
+        try {
+            await this._ports.lastModel?.save({ provider, modelId });
+        } catch (error) {
+            // The live switch already succeeded; keep the picker in sync even if storage failed.
+            this._outputChannel.appendLine(`Failed to remember selected model: ${error}`);
+        }
     }
 
     setThinkingLevel(level: string): void {
@@ -1011,7 +1021,7 @@ export class PiSessionManager {
             );
             await this._completeCandidateActivation(async () => {
                 await this._perf.time('session.activateRuntime', () => this._activateSessionRuntime(state));
-                await this._perf.time('session.applyDefaultSettings', () => this._applyDefaultSettings(state.session));
+                this._applyDefaultThinking(state.session);
             });
 
             const model = state.session.model;

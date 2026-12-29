@@ -12,6 +12,12 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-29 — Remember the selected model for new chats
+
+- **Code:** Save successful model selections in VS Code global state and use the exact provider and model for fresh chats when no default is configured.
+- **Wiki:** Update `platform-ports`, `vscode-session-platform` and `session-lifecycle` with preference storage, precedence and restore behavior.
+- **Escalations:** none.
+
 ## 2026-12-24 — Use VS Code Workspace Trust for project MCP servers
 
 - **Code:** Replace per-server prompts with session-scoped automatic admission for trusted workspaces. Preserve disabled entries and block unapproved project script calls separately.

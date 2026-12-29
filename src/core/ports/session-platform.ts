@@ -151,6 +151,11 @@ export interface SessionRuntimePorts {
     workspace: SessionWorkspacePort;
     settings: SessionSettingsPort;
     dialogs: SessionDialogPort;
+    /** Last explicit model choice for fresh chats, independent of Pi's global defaults. */
+    lastModel?: {
+        get(): ModelSelection | undefined;
+        save(selection: ModelSelection): PromiseLike<void>;
+    };
     resources: SessionResourcePaths;
     extensions?: SessionExtensionPort;
     codexUsage: SessionCodexUsagePort;

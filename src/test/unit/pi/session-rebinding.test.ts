@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSessionLockPath, NodeSessionLock } from '../../../adapters/node/session-lock';
 import type { AgentSessionEvent, AgentSessionEventListener } from '@earendil-works/pi-coding-agent';
 import { PiSessionManager } from '../../../pi/session';
+import { createVsCodeSessionRuntimePorts } from '../../../adapters/vscode/session-platform';
 import {
     DEFAULT_SESSION_RUNTIME_PORTS,
     SessionLockConflictError,
@@ -50,7 +51,8 @@ vi.mock('../../../pi/auth', () => ({
 
 vi.mock('../../../pi/models', () => ({
     getAvailableModels: vi.fn(() => []),
-    findModel: vi.fn(() => undefined),
+    findModel: (runtime: import('@earendil-works/pi-coding-agent').ModelRuntime, provider: string, id: string) =>
+        runtime.getModel(provider, id),
     prepareModelRuntime: vi.fn(async (runtime) => runtime),
     refreshModelRuntime: modelMocks.refreshModelRuntime,
     resetModelRuntimeState: vi.fn(),
@@ -104,6 +106,147 @@ describe('PiSessionManager session replacement', () => {
         activeManager = undefined;
         expect(await readdir(join(root, 'sessions', 'initial'))).toEqual([]);
         expect(await readdir(join(root, 'sessions', 'new'))).toEqual([]);
+    });
+
+    describe('new chat model selection', () => {
+        const sol = { provider: 'openai-codex', id: 'gpt-5.6-sol' };
+        const astra = { provider: 'openai-codex', id: 'gpt-6.3-astra' };
+        const otherAstra = { ...astra, provider: 'openai' };
+        let available: typeof sol[];
+        let configured: string;
+        let registerOnBind: typeof sol | undefined;
+        const state = new Map<string, unknown>();
+        const globalState = {
+            get: <T>(key: string) => state.get(key) as T,
+            update: vi.fn(async (key: string, value: unknown) => { state.set(key, value); }),
+        };
+
+        beforeEach(() => {
+            state.clear();
+            configured = '';
+            registerOnBind = undefined;
+            available = [sol, otherAstra, astra];
+            authMocks.getModelRuntime.mockResolvedValue({
+                getAvailableSnapshot: () => available,
+                getModel: (provider: string, id: string) => available.find(m => m.provider === provider && m.id === id),
+            });
+            sdkMocks.createAgentSession.mockImplementation(async ({ model = sol }) => {
+                const session = {
+                    ...createFakeAgentSession('chat', []).session,
+                    bindExtensions: async () => {
+                        if (registerOnBind) available.push(registerOnBind);
+                    },
+                    model,
+                    getAvailableThinkingLevels: () => ['off'],
+                    setModel: async (next: typeof sol) => {
+                        if (next === otherAstra) throw new Error('No API key');
+                        session.model = next;
+                    },
+                };
+                return { session };
+            });
+        });
+
+        afterEach(() => {
+            authMocks.getModelRuntime.mockReset();
+            sdkMocks.createAgentSession.mockReset();
+        });
+
+        function createChat() {
+            const { lastModel } = createVsCodeSessionRuntimePorts(undefined, undefined, globalState);
+            const manager = activeManager = new PiSessionManager(
+                { appendLine: vi.fn() }, undefined, undefined, undefined, undefined, undefined,
+                {
+                    ...DEFAULT_SESSION_RUNTIME_PORTS, lastModel,
+                    settings: { get: (key, fallback) => key === 'defaultModel' ? configured as typeof fallback : fallback },
+                },
+            );
+            (manager as any)._buildResourceLoader = vi.fn(async () => ({}));
+            return manager;
+        }
+
+        it('remembers the last successful provider and model across tabs, not the SDK default or a failed switch', async () => {
+            const first = createChat();
+            await first.initialize();
+            expect(first.getCurrentModel()).toMatchObject(sol);
+            await first.setModel(astra.provider, astra.id);
+            await expect(first.setModel(otherAstra.provider, otherAstra.id)).rejects.toThrow('No API key');
+            await first.dispose();
+
+            const next = createChat();
+            await next.initialize();
+            expect(next.getCurrentModel()).toMatchObject(astra);
+            await next.loadSession('X:/sessions/existing.jsonl');
+            expect(next.getCurrentModel()).toMatchObject(sol);
+            await next.newSession();
+            expect(next.getCurrentModel()).toMatchObject(astra);
+            expect(globalState.update).toHaveBeenCalledOnce();
+        });
+
+        it('uses the latest choice for fresh chats without changing another live tab', async () => {
+            const first = createChat();
+            const second = createChat();
+            try {
+                await first.initialize();
+                await first.setModel(astra.provider, astra.id);
+                await second.initialize();
+                expect(second.getCurrentModel()).toMatchObject(astra);
+                await second.setModel(sol.provider, sol.id);
+                expect(first.getCurrentModel()).toMatchObject(astra);
+                await first.newSession();
+                expect(first.getCurrentModel()).toMatchObject(sol);
+                expect(globalState.update).toHaveBeenCalledTimes(2);
+            } finally {
+                await first.dispose();
+            }
+        });
+
+        it('keeps restored chats independent and respects an explicit default only for fresh chats', async () => {
+            const first = createChat();
+            await first.initialize();
+            await first.setModel(astra.provider, astra.id);
+            await first.dispose();
+            const restored = createChat();
+            const pinned = { ...sol, id: 'pinned-model' };
+            available.push(pinned);
+            configured = pinned.id;
+            await restored.initializeFromPath('X:/sessions/existing.jsonl');
+            expect(restored.getCurrentModel()).toMatchObject(sol);
+            await restored.newSession();
+            expect(restored.getCurrentModel()).toMatchObject(pinned);
+            configured = '';
+            await restored.newSession();
+            expect(restored.getCurrentModel()).toMatchObject(astra);
+        });
+
+        it('falls back to the SDK rather than switching providers while a selection is unavailable', async () => {
+            const restored = createChat();
+            await restored.initialize();
+            await restored.setModel(astra.provider, astra.id);
+            available = [sol, otherAstra];
+            await restored.newSession();
+            expect(restored.getCurrentModel()).toMatchObject(sol);
+            available.push(astra);
+            await restored.newSession();
+            expect(restored.getCurrentModel()).toMatchObject(astra);
+        });
+
+        it('finds a provider registered by an extension during cold startup', async () => {
+            registerOnBind = { provider: 'extension', id: 'late-model' };
+            configured = registerOnBind.id;
+            const chat = createChat();
+            await chat.initialize();
+            expect(chat.getCurrentModel()).toMatchObject(registerOnBind);
+            expect(globalState.update).not.toHaveBeenCalled();
+        });
+
+        it('keeps a successful model switch even if VS Code cannot save the preference', async () => {
+            const chat = createChat();
+            await chat.initialize();
+            globalState.update.mockRejectedValueOnce(new Error('Storage unavailable'));
+            await chat.setModel(astra.provider, astra.id);
+            expect(chat.getCurrentModel()).toMatchObject(astra);
+        });
     });
 
     it('newSession rebinds extensions and events while preserving router subscribers', async () => {
