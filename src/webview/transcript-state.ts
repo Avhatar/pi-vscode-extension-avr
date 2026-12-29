@@ -8,6 +8,17 @@ export interface ClientTranscriptState {
     totalUserMessages: number;
 }
 
+/** Count new turns, not text matches: hooks may rewrite the prompt, and users may repeat it. */
+export function reconcilePromptPreviews<T extends { started: boolean }>(
+    pending: T[], previous: ClientTranscriptState, next: ClientTranscriptState,
+): T[] {
+    if (previous.sessionId !== next.sessionId) return [];
+    if (next.totalUserMessages <= previous.totalUserMessages) return pending;
+    // Only the SDK's started prompt owns this turn. Other submissions may
+    // still be preparing file mentions, or about to move into the queue.
+    return pending.filter(preview => !preview.started);
+}
+
 function toMessage(item: TranscriptItem): any {
     const message = item.message && typeof item.message === 'object'
         ? { ...item.message }
@@ -107,6 +118,8 @@ export function prependTranscriptPage(
         messages: [...older, ...currentTranscript, ...errors],
         beforeCursor: page.beforeCursor ?? current.beforeCursor,
         hasMoreBefore: page.hasMoreBefore,
-        totalUserMessages: page.totalUserMessages,
+        // A history request can observe a newer branch than the rendered tail.
+        // Only a tail refresh can confirm those new prompts.
+        totalUserMessages: current.totalUserMessages,
     };
 }

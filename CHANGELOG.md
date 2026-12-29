@@ -25,6 +25,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - New chats remember the last model and provider you selected in Pi Code unless you set a Default Model. Reopening an older chat keeps its own model without changing your preference.
 - Opening the first chat in a new workspace no longer fails with `ENOENT` when its session directory does not yet exist.
+- Sent prompts appear immediately, even in long chats. A “Sending…” label stays visible until the prompt appears in the conversation history.
 
 ## [0.76.0] - 2026-12-17
 

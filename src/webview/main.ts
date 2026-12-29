@@ -45,6 +45,7 @@ import {
     createTranscriptState,
     mergeTranscriptTail,
     prependTranscriptPage,
+    reconcilePromptPreviews,
     type ClientTranscriptState,
 } from './transcript-state';
 import { decideInputSubmit, isCompactCommandText } from './input-submit-policy';
@@ -92,6 +93,7 @@ function send(message: ClientMessage): void {
             }
             return;
         }
+        if (message.type === 'prompt' && message.previewId) endPromptPreview(message.previewId);
         if (
             response.error.code !== 'command_failed'
             && response.error.code !== 'transport_closed'
@@ -314,6 +316,7 @@ let transcriptState: ClientTranscriptState = {
     hasMoreBefore: false,
     totalUserMessages: 0,
 };
+let promptPreviews: { id: string; card: HTMLElement; started: boolean }[] = [];
 let transcriptInterrupted = false;
 let transcriptLoadInFlight = false;
 
@@ -367,6 +370,12 @@ function handleMessage(msg: ServerMessage): void {
             applyStateSync(msg.state);
             hideInitialLoadingOverlay();
             break;
+        case 'promptPreview': {
+            const preview = promptPreviews.find(item => item.id === msg.previewId);
+            if (preview && msg.phase === 'started') preview.started = true;
+            if (msg.phase === 'ended') endPromptPreview(msg.previewId);
+            break;
+        }
         case 'agentEvent':
             handleAgentEvent(msg.event);
             break;
@@ -449,6 +458,13 @@ function handleConfirmResult(action: string, confirmed: boolean, payload?: any):
     }
 }
 
+// A history request with a stale cursor returns a fresh tail, just like stateSync.
+function applyTranscript(next: ClientTranscriptState): void {
+    promptPreviews = reconcilePromptPreviews(promptPreviews, transcriptState, next);
+    transcriptState = next;
+    state.messages = mergeStateMessages(next.messages, state.messages, transcriptInterrupted);
+}
+
 function applyStateSync(s: SerializedAgentState): void {
     const prevTab = state.activeTabId;
     const incomingTabId = s.activeTabId ?? '';
@@ -469,25 +485,20 @@ function applyStateSync(s: SerializedAgentState): void {
     // The SDK's `messages` field is compact model context. Render the separate
     // full-branch transcript page and retain any older pages already loaded by
     // this webview. Legacy hosts without transcript support still use messages.
+    if (!panelTabId && prevTab !== incomingTabId) promptPreviews = [];
+    transcriptInterrupted = s.interruptedTurn?.reason === 'incomplete_session_tail';
     if (s.transcript) {
-        transcriptState = transcriptState.sessionId
+        applyTranscript(transcriptState.sessionId
             ? mergeTranscriptTail(transcriptState, s.transcript)
-            : createTranscriptState(s.transcript);
+            : createTranscriptState(s.transcript));
     } else {
-        transcriptState = {
+        applyTranscript({
             sessionId: s.sessionId,
             messages: s.messages ?? [],
             hasMoreBefore: false,
             totalUserMessages: (s.messages ?? []).filter((message: any) => message?.role === 'user').length,
-        };
+        });
     }
-    transcriptInterrupted = s.interruptedTurn?.reason === 'incomplete_session_tail';
-    // Preserve locally-pushed error banners and represent an interrupted tail once.
-    state.messages = mergeStateMessages(
-        transcriptState.messages,
-        state.messages,
-        transcriptInterrupted,
-    );
     state.isStreaming = s.isStreaming;
     state.isCompacting = s.isCompacting ?? false;
     state.model = s.model;
@@ -1059,7 +1070,7 @@ function updateMessages(): void {
         container.insertBefore(historyStatus, streamingEl);
     }
 
-    if (state.messages.length === 0 && !state.isStreaming) {
+    if (state.messages.length === 0 && !state.isStreaming && !promptPreviews.length) {
         container.insertBefore(buildWelcome(), streamingEl);
     } else {
         let userMsgCount = 0;
@@ -1090,7 +1101,7 @@ function updateMessages(): void {
                 msg,
                 sourceIndex,
                 role === 'user' ? userMsgCount : undefined,
-                role === 'user' && displayIndex === lastUserMessageDisplayIndex,
+                !promptPreviews.length && role === 'user' && displayIndex === lastUserMessageDisplayIndex,
             );
             assignMessageFoldoutKeys(msgEl, sourceIndex);
             // The SDK entry id travels with every transcript message
@@ -1122,6 +1133,10 @@ function updateMessages(): void {
         }
     }
 
+    for (const { card } of promptPreviews) {
+        card.classList.toggle('message-group-current-user', card === promptPreviews.at(-1)?.card);
+        container.insertBefore(card, streamingEl);
+    }
     bindDetailsFoldoutState(container);
     bindCopyButtons();
     bindCurrentPromptToggles();
@@ -5138,7 +5153,51 @@ function sendMessage(): void {
     userHasScrolled = false;
     pendingPinnedScrollTop = null;
     updateScrollButton();
-    vscode.postMessage({ type: 'prompt', text, images, files });
+    const previewId = isNameSlashCommand(typedText) || isCompactCommandText(typedText)
+        ? undefined
+        : showPromptPreview(typedText, images, files);
+    vscode.postMessage({ type: 'prompt', text, images, files, previewId });
+}
+
+// Keep unconfirmed sends outside the transcript: no history rebuild, checkpoint,
+// branch target, or model-facing attachment instructions on the submit path.
+function showPromptPreview(text: string, images: ImageAttachment[] = [], files: FileAttachment[] = []): string {
+    const id = crypto.randomUUID();
+    const card = el('div', 'message-group-user message-group-current-user');
+    const body = el('div', 'message message-user');
+    if (files.length || images.length) {
+        body.appendChild(buildMessageAttachmentChips(images, files.map(file => file.name)));
+    }
+    if (text) {
+        const content = el('div', 'message-content', text);
+        content.style.whiteSpace = 'pre-wrap';
+        body.appendChild(content);
+    }
+    const footer = el('div', 'message-footer', 'Sending…');
+    footer.setAttribute('role', 'status');
+    const toggle = el('button', 'prompt-expand-btn');
+    toggle.hidden = true;
+    footer.appendChild(toggle);
+    card.append(body, footer);
+    promptPreviews.push({ id, card, started: false });
+
+    const container = document.getElementById('messages')!;
+    container.querySelector('.welcome')?.remove();
+    const previous = container.querySelector('.message-group-current-user');
+    previous?.classList.remove('message-group-current-user');
+    previous?.querySelector('.prompt-expand-btn')?.setAttribute('hidden', '');
+    container.insertBefore(card, document.getElementById('streaming-message'));
+    bindCurrentPromptToggles();
+    scrollToBottom(true);
+    return id;
+}
+
+function endPromptPreview(id: string): void {
+    const index = promptPreviews.findIndex(preview => preview.id === id);
+    if (index < 0) return; // A transcript sync normally replaces the preview first.
+    promptPreviews.splice(index, 1);
+    updateMessages();
+    scrollToBottom();
 }
 
 function bindCopyButtons(): void {
@@ -6049,12 +6108,7 @@ async function loadOlderTranscript(): Promise<void> {
     const container = document.getElementById('messages');
     const previousHeight = container?.scrollHeight ?? 0;
     const previousTop = container?.scrollTop ?? 0;
-    transcriptState = prependTranscriptPage(transcriptState, response.result);
-    state.messages = mergeStateMessages(
-        transcriptState.messages,
-        state.messages,
-        transcriptInterrupted,
-    );
+    applyTranscript(prependTranscriptPage(transcriptState, response.result));
     transcriptLoadInFlight = false;
     pendingPinnedScrollTop = null;
     updateMessages();

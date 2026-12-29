@@ -12,6 +12,12 @@ Format for each entry:
 - **Escalations:** <open question reference or "none">
 ```
 
+## 2026-12-29 — Show direct prompts immediately
+
+- **Code:** Display a temporary user card on submission and reconcile it with the transcript or a correlated end event.
+- **Wiki:** Update `webview-architecture`, `message-protocol` and `session-lifecycle` with preview rendering, preflight correlation, history sync and cleanup rules.
+- **Escalations:** none.
+
 ## 2026-12-29 — Remember the selected model for new chats
 
 - **Code:** Save successful model selections in VS Code global state and use the exact provider and model for fresh chats when no default is configured.

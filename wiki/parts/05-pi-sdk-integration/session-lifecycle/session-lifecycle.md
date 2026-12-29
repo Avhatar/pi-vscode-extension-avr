@@ -9,7 +9,7 @@ The session manager is a coordinator, not the SDK. It owns the *shape* of a sess
 [`PiSessionManager`](../../../../src/pi/session.ts#L68) is one class per tab. Its main methods form the user-facing contract:
 
 - [`initialize()`](../../../../src/pi/session.ts#L178) — creates the resource loader, opens or creates the SDK session, activates the runtime.
-- [`prompt(text, images?, files?)`](../../../../src/pi/session.ts#L680) — SDK `session.prompt()`; marks turn started via `_turnLifecycleOpen = true`.
+- [`prompt(text, images?, files?, onStarted?)`](../../../../src/pi/session.ts) — SDK `session.prompt()`; marks turn started via `_turnLifecycleOpen = true`. Direct prompts and persistent goals signal their preview through `onStarted` only for the SDK's `preflightResult('started')`, before the first user message. A handled input does not own the next transcript entry.
 - [`steer(text, images?, files?)`](../../../../src/pi/session.ts#L692) — mid-turn steering; distinct from `prompt` in that the SDK routes it as an intra-turn signal rather than a new user message.
 - [`followUp(text, images?, files?)`](../../../../src/pi/session.ts#L698) — sequential prompt that shares the turn lifecycle with the previous one.
 - [`compact(customInstructions?)`](../../../../src/pi/session.ts#L719) — SDK compaction; standalone compaction is session maintenance and deliberately does not write model-turn lifecycle markers.

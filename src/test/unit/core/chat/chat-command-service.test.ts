@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatCommandService } from '../../../../core/chat/chat-command-service';
+import { ChatService } from '../../../../core/chat/chat-service';
 
 function createHarness() {
     const chat = {
@@ -64,6 +65,37 @@ function createHarness() {
 }
 
 describe('portable ChatCommandService', () => {
+    it.each(['queued', 'handled', 'rejected', 'started'])('tracks the matching preview for a %s prompt', async outcome => {
+        const { tab, callbacks, emit } = createHarness();
+        const service = new ChatCommandService(new ChatService({ now: () => 0 }));
+        tab.checkpointManager = { rollbackPoint: null, startTurn: vi.fn() };
+        tab.diffManager = { setCurrentTurn: vi.fn() };
+        tab.turnNotificationGate = { arm: vi.fn(), cancelArm: vi.fn() };
+        tab.turnCounter = 0;
+        let finish!: () => void;
+        const preflight = new Promise<void>(resolve => { finish = resolve; });
+        callbacks.directPrompt = {
+            isSessionBusy: () => outcome === 'queued',
+            decoratePrompt: (text: string) => text,
+            augmentPrompt: async (text: string) => text,
+            prepareRequest: vi.fn(), logPrompt: vi.fn(), publishState: vi.fn(),
+            reportDetachedFailure: vi.fn(),
+            prompt: async (_text: string, _images: unknown, _files: unknown, onStarted?: () => void) => {
+                if (outcome === 'started') onStarted?.();
+                await preflight;
+                if (outcome === 'rejected') throw new Error('Rejected');
+            },
+        };
+        await service.dispatch(tab, { type: 'prompt', text: 'test', previewId: 'p1' }, callbacks);
+        if (outcome === 'started') {
+            expect(emit).toHaveBeenCalledWith({ type: 'promptPreview', previewId: 'p1', phase: 'started' });
+        } else if (outcome !== 'queued') expect(emit).not.toHaveBeenCalled();
+        finish();
+        await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: 'promptPreview', previewId: 'p1', phase: 'ended' }));
+        expect(emit).toHaveBeenCalledTimes(outcome === 'started' ? 2 : 1);
+        expect(callbacks.directPrompt.reportDetachedFailure).toHaveBeenCalledTimes(outcome === 'rejected' ? 1 : 0);
+    });
+
     it.each(['/persistent', '/goal'])('starts %s through the normal prompt path without dispatching nested commands', async command => {
         const { service, tab, callbacks, chat } = createHarness();
         callbacks.directPrompt.isSessionBusy = () => false;

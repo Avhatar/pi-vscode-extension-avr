@@ -148,13 +148,14 @@ export interface DirectPromptCallbacks {
     decoratePrompt(text: string): string;
     augmentPrompt(text: string): Promise<string>;
     compact(instructions?: string): Promise<void>;
-    prompt(text: string, images?: ImageAttachment[], files?: FileAttachment[]): Promise<void>;
+    prompt(text: string, images?: ImageAttachment[], files?: FileAttachment[], onStarted?: () => void): Promise<void>;
     /** True while the SDK still rejects a plain prompt: an open run, or a compaction. */
     isSessionBusy(): boolean;
     prepareRequest(): void;
     logPrompt(): void;
     publishState(): void;
     reportDetachedFailure(error: unknown): void;
+    preview?: { started(): void; ended(): void };
 }
 
 export type DirectPromptDispatchResult =
@@ -802,6 +803,7 @@ export class ChatService {
             } catch {
                 // The concrete session reports compaction failures through its event stream.
             }
+            callbacks.preview?.ended();
             callbacks.publishState();
             return { kind: 'compacted' };
         }
@@ -819,6 +821,7 @@ export class ChatService {
                 );
             }
             this.applyQueueControl(tab, { type: 'queueMessage', text: request.text });
+            callbacks.preview?.ended();
             callbacks.publishState();
             return { kind: 'queued', queueLength: tab.queuedMessages.length };
         }
@@ -841,8 +844,9 @@ export class ChatService {
         const augmentedPrompt = await callbacks.augmentPrompt(promptText);
         void this._runUserPrompt(
             tab,
-            () => callbacks.prompt(augmentedPrompt, request.images, request.files),
-        ).catch((error) => callbacks.reportDetachedFailure(error));
+            () => callbacks.prompt(augmentedPrompt, request.images, request.files,
+                ...(callbacks.preview ? [callbacks.preview.started] : [])),
+        ).finally(callbacks.preview?.ended).catch((error) => callbacks.reportDetachedFailure(error));
         return { kind: 'prompt_dispatched' };
     }
 

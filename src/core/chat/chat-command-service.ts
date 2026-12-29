@@ -25,7 +25,8 @@ export interface ChatCommandSession {
     setPersistentLimits(limits: PersistentGoalLimits): void;
     controlPersistentGoal(action: 'pause' | 'clear'): Promise<void>;
     promptPersistentGoal(goal: string, previous: PersistentGoal | undefined, text: string,
-        images?: ImageAttachment[], files?: FileAttachment[], onNoRun?: () => Promise<void>): Promise<void>;
+        images?: ImageAttachment[], files?: FileAttachment[], onNoRun?: () => Promise<void>,
+        onStarted?: () => void): Promise<void>;
     getModels(): any[];
     getCurrentModel(): any;
     getThinkingLevel(): string | undefined;
@@ -109,7 +110,7 @@ export class ChatCommandService {
         const text = fromSwitch ? goal : `${previous ? 'Resume persistent goal' : 'Persistent goal'}: ${goal}`;
         await this.chat.dispatchDirectPrompt(tab, { text, images, files }, {
             ...callbacks.directPrompt,
-            prompt: async (prepared, images, files) => {
+            prompt: async (prepared, images, files, ...onStarted) => {
                 if (tab.session.session !== owner) throw new Error('The chat changed before goal submission.');
                 this.assertGoalIdle(tab, callbacks);
                 if (fromSwitch && !tab.session.persistentArmed) throw new Error('Persistent mode was disabled before submission.');
@@ -121,7 +122,7 @@ export class ChatCommandService {
                     callbacks.publishState();
                     if (reserved) await callbacks.dispatchNextQueued();
                 };
-                const run = tab.session.promptPersistentGoal(goal, previous, prepared, images, files, onNoRun);
+                const run = tab.session.promptPersistentGoal(goal, previous, prepared, images, files, onNoRun, ...onStarted);
                 callbacks.publishState();
                 await run;
             },
@@ -133,6 +134,14 @@ export class ChatCommandService {
         message: AgentClientMessage,
         callbacks: ChatCommandCallbacks,
     ): Promise<ChatCommandOutcome> {
+        if (message.type === 'prompt' && message.previewId) {
+            const { previewId } = message;
+            const preview = {
+                started: () => callbacks.emit({ type: 'promptPreview', previewId, phase: 'started' }),
+                ended: () => callbacks.emit({ type: 'promptPreview', previewId, phase: 'ended' }),
+            };
+            callbacks = { ...callbacks, directPrompt: { ...callbacks.directPrompt, preview } };
+        }
         if (message.type === 'persistentGoalControl') {
             if (message.action === 'resume') {
                 const previous = tab.session.persistentGoal;
@@ -173,7 +182,10 @@ export class ChatCommandService {
                 if (callbacks.handleName(
                     message.text,
                     Boolean(message.images?.length || message.files?.length),
-                )) return {};
+                )) {
+                    callbacks.directPrompt.preview?.ended();
+                    return {};
+                }
                 await this.chat.dispatchDirectPrompt(tab, message, callbacks.directPrompt);
                 return {};
             case 'steer':

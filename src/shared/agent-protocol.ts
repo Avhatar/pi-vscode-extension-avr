@@ -318,7 +318,7 @@ export interface SessionInfo {
 
 /** Renderer commands whose semantics belong to the shared agent application. */
 export type AgentClientMessage =
-    | { type: 'prompt'; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
+    | { type: 'prompt'; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; previewId?: string }
     | { type: 'steer'; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
     | { type: 'followUp'; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
     | { type: 'abort' }
@@ -360,6 +360,7 @@ export type AgentClientMessage =
 /** Host events and snapshots whose semantics belong to the shared agent application. */
 export type AgentServerMessage =
     | { type: 'stateSync'; state: SerializedAgentState }
+    | { type: 'promptPreview'; previewId: string; phase: 'started' | 'ended' }
     | { type: 'agentEvent'; event: any }
     | { type: 'models'; models: ModelInfo[]; current?: ModelInfo; thinkingLevel?: string; favorites?: string[] }
     | { type: 'modelChanged'; model: ModelInfo; thinkingLevel?: string }

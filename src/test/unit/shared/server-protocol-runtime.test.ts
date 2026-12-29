@@ -13,6 +13,8 @@ import {
 const serverMessages: ServerMessage[] = [
     { type: 'ready' },
     { type: 'rawModeEnabled', enabled: false },
+    { type: 'promptPreview', previewId: 'p1', phase: 'started' },
+    { type: 'promptPreview', previewId: 'p1', phase: 'ended' },
     {
         type: 'stateSync',
         state: {
@@ -229,7 +231,7 @@ describe('server protocol runtime validation', () => {
     it('accepts every current server message payload through an event envelope', () => {
         const sequencer = new AgentEventSequencer('client-1');
 
-        expect(serverMessages).toHaveLength(17);
+        expect(serverMessages).toHaveLength(19);
         for (const message of serverMessages) {
             expect(isAgentEventEnvelope(sequencer.create(message, 'tab-1')), message.type).toBe(true);
         }

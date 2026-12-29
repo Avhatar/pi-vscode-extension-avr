@@ -889,11 +889,12 @@ export class PiSessionManager {
     async promptPersistentGoal(
         goal: string, previous: PersistentGoal | undefined, text: string,
         images?: ImageAttachment[], files?: FileAttachment[], onNoRun?: () => Promise<void>,
+        onStarted?: () => void,
     ): Promise<void> {
         const session = this._session;
         if (!session || !supportsPersistentGoal(this.getCurrentModel())) throw new Error('Select an OpenAI GPT model first.');
         if (this._goalToolDisabled) throw new Error('The complete_goal tool is disabled.');
-        await this._goals.run(session, goal, previous, () => this._submitPrompt(text, images, files), async () => {
+        await this._goals.run(session, goal, previous, () => this._submitPrompt(text, images, files, onStarted), async () => {
             if (session !== this._session) return;
             this.markTurnCompleted();
             await onNoRun?.();
@@ -907,17 +908,24 @@ export class PiSessionManager {
         if (running) await this.abort();
     }
 
-    async prompt(text: string, images?: ImageAttachment[], files?: FileAttachment[]): Promise<void> {
+    async prompt(text: string, images?: ImageAttachment[], files?: FileAttachment[], onStarted?: () => void): Promise<void> {
         if (this._goals.starting) throw new Error('A persistent goal is starting.');
-        await this._submitPrompt(text, images, files);
+        await this._submitPrompt(text, images, files, onStarted);
     }
 
-    private async _submitPrompt(text: string, images?: ImageAttachment[], files?: FileAttachment[]): Promise<void> {
+    private async _submitPrompt(text: string, images?: ImageAttachment[], files?: FileAttachment[], onStarted?: () => void): Promise<void> {
         if (!this._session) { throw new Error('Session not initialized'); }
         const augmentedText = this._augmentTextWithFiles(text, files);
         this.markTurnStarted();
         try {
-            await this._session.prompt(augmentedText, images?.length ? { images } : undefined);
+            // Preflight can finish out of submit order. Identify the actual run
+            // before the SDK emits its first user message, not on request ACK.
+            await this._session.prompt(augmentedText, {
+                ...(images?.length ? { images } : {}),
+                preflightResult: disposition => {
+                    if (disposition === 'started') onStarted?.();
+                },
+            });
         } catch (error) {
             if (!this._session.isStreaming) this.markTurnCompleted();
             throw error;

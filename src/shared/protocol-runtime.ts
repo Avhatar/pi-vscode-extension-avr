@@ -56,7 +56,7 @@ const TextCommandFields = {
 };
 
 export const AgentClientMessageSchema = Type.Union([
-    Type.Object({ type: Type.Literal('prompt'), ...TextCommandFields }, StrictObject),
+    Type.Object({ type: Type.Literal('prompt'), ...TextCommandFields, previewId: Type.Optional(NonEmptyString) }, StrictObject),
     Type.Object({ type: Type.Literal('steer'), ...TextCommandFields }, StrictObject),
     Type.Object({ type: Type.Literal('followUp'), ...TextCommandFields }, StrictObject),
     Type.Object({ type: Type.Literal('abort') }, StrictObject),
@@ -476,6 +476,11 @@ const ErrorSeveritySchema = Type.Union([
 
 export const AgentServerMessageSchema = Type.Union([
     Type.Object({ type: Type.Literal('stateSync'), state: SerializedAgentStateSchema }, StrictObject),
+    Type.Object({
+        type: Type.Literal('promptPreview'),
+        previewId: NonEmptyString,
+        phase: Type.Union([Type.Literal('started'), Type.Literal('ended')]),
+    }, StrictObject),
     Type.Object({ type: Type.Literal('agentEvent'), event: Type.Unknown() }, StrictObject),
     Type.Object({
         type: Type.Literal('models'),
@@ -546,6 +551,7 @@ export const ServerMessageSchema = Type.Union([
 
 const AgentServerMessageTypeSchema = Type.Union([
     Type.Literal('stateSync'),
+    Type.Literal('promptPreview'),
     Type.Literal('agentEvent'),
     Type.Literal('models'),
     Type.Literal('modelChanged'),

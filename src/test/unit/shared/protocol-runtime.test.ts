@@ -43,7 +43,7 @@ describe('chat protocol runtime validation', () => {
 
     it('accepts every current client message variant', () => {
         const messages: ClientMessage[] = [
-            { type: 'prompt', text: 'hello', images: undefined, files: undefined },
+            { type: 'prompt', text: 'hello', images: undefined, files: undefined, previewId: 'p1' },
             {
                 type: 'steer',
                 text: 'redirect',
@@ -131,6 +131,7 @@ describe('chat protocol runtime validation', () => {
             { type: 'unknown' },
             { type: 'prompt' },
             { type: 'prompt', text: 42 },
+            { type: 'prompt', text: 'hello', previewId: '' },
             { type: 'renameTab', name: '' },
             { type: 'getTranscriptPage', sessionId: '', beforeEntryId: 'entry-1' },
             { type: 'getTranscriptPage', sessionId: 'session-1', beforeEntryId: '', limit: 0 },

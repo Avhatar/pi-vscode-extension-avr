@@ -34,9 +34,9 @@ describe('Protocol types', () => {
         const platformClientTypes = ['openFile', 'confirmAction'] as const;
         const vsCodeClientTypes = ['openDiff', 'openSettings', 'openKeybindings', 'openChangelog', 'openRawView'] as const;
         const agentServerTypes = [
-            'stateSync', 'agentEvent', 'models', 'modelChanged', 'sessions', 'sessionChanged',
+            'stateSync', 'promptPreview', 'agentEvent', 'models', 'modelChanged', 'sessions', 'sessionChanged',
             'fileChange', 'skills', 'workspaceFileSuggestions', 'codexUsage', 'codexUsageError',
-            'turnCompleted', 'error',
+            'deepSeekUsage', 'deepSeekUsageError', 'turnCompleted', 'error',
         ] as const;
         const platformServerTypes = [] as const;
         const vsCodeServerTypes = ['ready', 'rawModeEnabled'] as const;
@@ -69,7 +69,7 @@ describe('Protocol types', () => {
             ...agentServerTypes,
             ...platformServerTypes,
             ...vsCodeServerTypes,
-        ]).toHaveLength(15);
+        ]).toHaveLength(18);
     });
 
     it('client messages serialize correctly', () => {

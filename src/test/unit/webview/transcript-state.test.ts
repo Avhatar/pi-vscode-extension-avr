@@ -4,6 +4,7 @@ import {
     createTranscriptState,
     mergeTranscriptTail,
     prependTranscriptPage,
+    reconcilePromptPreviews,
 } from '../../../webview/transcript-state';
 
 function page(
@@ -30,6 +31,38 @@ function itemIds(messages: any[]): string[] {
 }
 
 describe('webview transcript state', () => {
+    it('keeps direct previews through stale snapshots and replaces each once, even for identical prompts', () => {
+        const pending = [{ id: 'one', started: true }, { id: 'two', started: false }];
+        const before = createTranscriptState(page('s1', ['u1', 'a1'], { totalUserMessages: 80 }));
+        const unchanged = mergeTranscriptTail(before, page('s1', ['a1'], { totalUserMessages: 80 }));
+        expect(reconcilePromptPreviews(pending, before, unchanged)).toEqual(pending);
+        const confirmed = mergeTranscriptTail(unchanged, page('s1', ['a1', 'u2'], { totalUserMessages: 81 }));
+        const remaining = reconcilePromptPreviews(pending, unchanged, confirmed);
+        expect(remaining).toEqual([pending[1]]);
+        expect(reconcilePromptPreviews(remaining, confirmed, confirmed)).toEqual(remaining);
+        expect(reconcilePromptPreviews(remaining, confirmed, createTranscriptState(page('s2', [])))).toEqual([]);
+    });
+
+    it('confirms the actual run when a later submit finishes preflight first', () => {
+        const slow = { id: 'slow', started: false };
+        const fast = { id: 'fast', started: true };
+        const before = createTranscriptState(page('s1', ['u1', 'a1']));
+        const after = mergeTranscriptTail(before, page('s1', ['u1', 'a1', 'u2']));
+        expect(reconcilePromptPreviews([slow, fast], before, after)).toEqual([slow]);
+        expect(reconcilePromptPreviews([slow], before, after)).toEqual([slow]);
+    });
+
+    it('does not let older history acknowledge an in-flight prompt before the refreshed tail arrives', () => {
+        const before = createTranscriptState(page('s1', ['u2', 'a2'], { totalUserMessages: 2 }));
+        const older = prependTranscriptPage(before, page('s1', ['u1', 'a1'], { totalUserMessages: 3 }));
+        const after = mergeTranscriptTail(older, page('s1', ['a2', 'u3'], { totalUserMessages: 3 }));
+        const pending = [{ started: true }];
+        expect(reconcilePromptPreviews(pending, before, older)).toEqual(pending);
+        expect(reconcilePromptPreviews(pending, older, after)).toEqual([]);
+        const reset = prependTranscriptPage(before, page('s1', ['u3'], { reset: true, totalUserMessages: 3 }));
+        expect(reconcilePromptPreviews(pending, before, reset)).toEqual([]);
+    });
+
     it('starts from the latest page and annotates stable identities', () => {
         const state = createTranscriptState(page('s1', ['u2', 'a2']));
         expect(itemIds(state.messages)).toEqual(['u2:0', 'a2:0']);

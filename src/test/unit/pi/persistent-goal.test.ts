@@ -48,6 +48,22 @@ afterEach(async () => {
 const complete = () => reply(fauxToolCall('complete_goal', { outcome: 'completed', summary: 'Test passed' }));
 
 describe('Persistent goal with the Pi SDK', () => {
+    it('identifies direct and goal previews before the SDK publishes the user message, but not for handled input', async () => {
+        let handled = true;
+        const { manager, session, provider } = await setup(async () => ({ action: handled ? 'handled' : 'continue' }));
+        const events: string[] = [];
+        session.subscribe(event => {
+            if (event.type === 'message_end' && event.message.role === 'user') events.push('user');
+        });
+        provider.setResponses([reply('Ordinary'), complete(), reply('Verified')]);
+        await manager.prompt('local', undefined, undefined, () => events.push('handled'));
+        handled = false;
+        await manager.prompt('direct', undefined, undefined, () => events.push('direct'));
+        await manager.promptPersistentGoal('verify', undefined, 'Persistent goal: verify', undefined, undefined,
+            undefined, () => events.push('goal'));
+        expect(events).toEqual(['direct', 'user', 'goal', 'user']);
+    });
+
     it('continues once inside a single settlement, then stops explicitly without affecting normal prompts', async () => {
         const { manager, session, provider } = await setup();
         const settled = vi.fn();

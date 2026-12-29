@@ -1644,11 +1644,7 @@ export class ChatController implements vscode.Disposable {
                 ),
                 augmentPrompt: (text: string) => this._fileMentions.augmentPromptIfNeeded(text),
                 compact: (instructions?: string) => tab.session.compact(instructions),
-                prompt: (
-                    text: string,
-                    images?: ImageAttachment[],
-                    files?: FileAttachment[],
-                ) => tab.session.prompt(text, images, files),
+                prompt: (...args: Parameters<PiSessionManager['prompt']>) => tab.session.prompt(...args),
                 isSessionBusy: () => tab.session.isStreaming || tab.isCompacting,
                 prepareRequest: () => this._prepareCacheForRequest(tab),
                 logPrompt: () => this._logPromptToolState(tab, 'prompt'),
